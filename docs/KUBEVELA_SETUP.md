@@ -128,7 +128,7 @@ kubectl get componentdefinitions -n vela-system
    - コンテナイメージはあらかじめ push 済みのイメージを指定します（クラスタ内に privileged ビルダーは置きません）。Private リポジトリや GCP 完結ビルドには `terraform/app-builds.tf` が管理する Cloud Build → Artifact Registry（`asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}`、`imagePullSecrets` 不要）を使用でき、パブリックな Docker Hub / GHCR イメージもそのまま指定できます。
    - アプリ用 DB（PostgreSQL 18 / MySQL 8.0 / MariaDB 等）も同じ Application 内の `statefulset` コンポーネント + `storage`（PVC）トレイトで同居させられます。PostgreSQL 拡張（`vector` 等）が必要な場合は `annotations` トレイトで `wax100.io/postgres-extensions: "vector"` を付与してください（詳細は [GKE_SETUP_GUIDE.md](GKE_SETUP_GUIDE.md) の §8.8）。
 3. **Dev の外部公開**: 外からアクセスしたい場合のみ、`gateway`（または `ingress-1-20`）トレイトで **`dev-<app>.wax100.io`** を指定します。`wax100.io` の 1 階層下かつ `dev-` 接頭辞が必須で、本番ホスト名や多段サブドメインは `ingress-hosts-by-environment` が拒否します。
-4. **機密情報の扱い**: パスワードや API キーは Dev Namespace 内に手動で Kubernetes Secret を作成し、Component の `env`（`valueFrom.secretKeyRef`）や `storage.secret` から参照してください。環境変数や ConfigMap に平文の機密を書くと、本番昇格時に `vela-promote` の機密スキャナが検知して昇格を停止します。
+4. **機密情報の扱い（`kubectl` 不要）**: パスワードや API キーは **VelaUX UI から直接** Dev Namespace の Kubernetes Secret を作成できます（左メニュー **「環境」→ 鍵アイコン（シークレット）**、または **アプリケーション → 対象環境 →「シークレット」タブ**。`.env` 形式の一括貼り付けや、キー名クリックでの `secretKeyRef` YAML コピーにも対応）。作成された値は書き込み専用で保存後に UI/API へ再表示されず、本番・保護 Namespace では自動的に読取専用になります。Component 側からは `env` の `valueFrom.secretKeyRef` や `storage.secret` で参照してください（環境変数や ConfigMap へ平文直書きすると、本番昇格時に `vela-promote` の機密スキャナが検知して昇格を停止します）。
 
 ## 4. 本番への昇格と VelaUX での本番可視化（GitOps Read-Only）
 

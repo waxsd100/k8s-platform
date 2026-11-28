@@ -63,14 +63,17 @@ description: Guide for naming, deploying, debugging, promoting to production, an
 - **Namespace**: `dev-<app>`
 - **ターゲット**: `dev-<app>` を選択
 
-### Step 3: 機密情報（Secret）を事前作成（必要な場合のみ）
+### Step 3: 機密情報（Secret）を作成（`kubectl` 不要・必要な場合のみ）
 
 API キー・Bot トークン・DB パスワード等を環境変数や ConfigMap に平文直書きすると、本番昇格時に `vela-promote` の機密スキャナが検知して昇格を停止します。先に Dev Namespace へ Kubernetes Secret を作成してください。
 
-```bash
-kubectl --context wax100-dev -n dev-<app> create secret generic <app>-secret \
-  --from-literal=API_KEY='...'
-```
+**VelaUX UI から作成（標準・`kubectl` 不要）**:
+
+- アプリ作成前: 左メニュー **「環境」** → 対象環境 `dev-<app>` の **鍵アイコン（シークレット）** → **「シークレット作成」**
+- アプリ作成後: 対象アプリ → 環境 `dev-<app>` → **「シークレット」タブ** → **「シークレット作成」**
+- 複数キーは **「`.env` から一括入力」** で貼り付け可能。保存後の値は書き込み専用で非表示になり、一覧のキー名タグをクリックすると `secretKeyRef` YAML をコピーできます。
+
+（`kubectl` で作成したい場合は `kubectl --context wax100-dev -n dev-<app> create secret generic <app>-secret --from-literal=API_KEY='...'` も引き続き使えます。）
 
 コンポーネント側からはコンポーネントの `env` プロパティの `valueFrom.secretKeyRef`（または `storage.secret`）で参照します（`env` トレイトは平文専用のため不可）。
 
