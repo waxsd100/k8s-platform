@@ -77836,7 +77836,25 @@
   {
     "apiVersion": "v1",
     "data": {
-      "vector": "asia-northeast1-docker.pkg.dev/wax100/docker-hub-cache/pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa"
+      "h3": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "hll": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "hypopg": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "ip4r": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pg_bigm": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pg_graphql": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pg_hashids": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pg_ivm": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pg_jsonschema": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pg_partman": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pg_repack": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pg_uuidv7": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "pgmq": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "postgis": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "roaringbitmap": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "rum": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "semver": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52",
+      "vector": "asia-northeast1-docker.pkg.dev/wax100/docker-hub-cache/pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa",
+      "vectorscale": "asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52"
     },
     "kind": "ConfigMap",
     "metadata": {
@@ -82269,7 +82287,7 @@
             "foreach": [
               {
                 "list": "[`0`]",
-                "patchesJson6902": "- op: add\n  path: /spec/volumes\n  value:\n    - name: pg-extensions\n      emptyDir:\n        sizeLimit: 256Mi",
+                "patchesJson6902": "- op: add\n  path: /spec/volumes\n  value:\n    - name: pg-extensions\n      emptyDir:\n        sizeLimit: 512Mi",
                 "preconditions": {
                   "all": [
                     {
@@ -82282,7 +82300,7 @@
               },
               {
                 "list": "[`0`]",
-                "patchesJson6902": "- op: add\n  path: /spec/volumes/-\n  value:\n    name: pg-extensions\n    emptyDir:\n      sizeLimit: 256Mi",
+                "patchesJson6902": "- op: add\n  path: /spec/volumes/-\n  value:\n    name: pg-extensions\n    emptyDir:\n      sizeLimit: 512Mi",
                 "preconditions": {
                   "all": [
                     {
@@ -82322,7 +82340,7 @@
                   }
                 ],
                 "list": "requested",
-                "patchesJson6902": "- op: add\n  path: /spec/initContainers/-\n  value:\n    name: \"{{ extName }}\"\n    image: \"{{ extImage }}\"\n    command: [\"/bin/sh\", \"-c\"]\n    args:\n      - |\n        set -eu\n        share=/usr/share/postgresql/18/extension\n        out=\"/extensions/${EXTENSION}\"\n        mkdir -p \"${out}/share/extension\" \"${out}/lib\"\n        cp \"${share}/${EXTENSION}.control\" \"${share}/${EXTENSION}\"--*.sql \"${out}/share/extension/\"\n        cp \"/usr/lib/postgresql/18/lib/${EXTENSION}.so\" \"${out}/lib/\"\n    env:\n      - name: EXTENSION\n        value: \"{{ element }}\"\n    # 公式 postgres の postgres ユーザー（999）で写す。DB のコンテナが読める持ち主にするため\n    securityContext:\n      runAsUser: 999\n      runAsGroup: 999\n      runAsNonRoot: true\n      allowPrivilegeEscalation: false\n      readOnlyRootFilesystem: true\n      capabilities:\n        drop: [\"ALL\"]\n      seccompProfile:\n        type: RuntimeDefault\n    resources:\n      requests:\n        cpu: 10m\n        memory: 16Mi\n    volumeMounts:\n      - name: pg-extensions\n        mountPath: /extensions",
+                "patchesJson6902": "- op: add\n  path: /spec/initContainers/-\n  value:\n    name: \"{{ extName }}\"\n    image: \"{{ extImage }}\"\n    command: [\"/bin/sh\", \"-c\"]\n    args:\n      - |\n        set -eu\n        out=\"/mnt/extensions/${EXTENSION}\"\n        mkdir -p \"${out}/share/extension\" \"${out}/lib\"\n        if [ -f \"/usr/share/postgresql/18/extension/${EXTENSION}.control\" ]; then\n          share=/usr/share/postgresql/18/extension\n          cp \"${share}/${EXTENSION}.control\" \"${share}/${EXTENSION}\"--*.sql \"${out}/share/extension/\"\n          if [ -f \"/usr/lib/postgresql/18/lib/${EXTENSION}.so\" ]; then\n            cp \"/usr/lib/postgresql/18/lib/${EXTENSION}.so\" \"${out}/lib/\"\n          fi\n        else\n          pkgdir=\"\"\n          for ctrl in /extensions/*/share/extension/\"${EXTENSION}.control\"; do\n            if [ -f \"${ctrl}\" ]; then\n              pkgdir=\"${ctrl%/share/extension/*}\"\n              break\n            fi\n          done\n          if [ -z \"${pkgdir}\" ]; then\n            echo \"extension not found in image: ${EXTENSION}\" >&2\n            exit 1\n          fi\n          cp -rP \"${pkgdir}/share/.\" \"${out}/share/\"\n          if [ -d \"${pkgdir}/lib\" ]; then\n            for f in \"${pkgdir}/lib/\"*.so*; do\n              [ -e \"${f}\" ] || continue\n              cp -rP \"${f}\" \"${out}/lib/\"\n            done\n          fi\n        fi\n    env:\n      - name: EXTENSION\n        value: \"{{ element }}\"\n    # 公式 postgres の postgres ユーザー（999）で写す。DB のコンテナが読める持ち主にするため\n    securityContext:\n      runAsUser: 999\n      runAsGroup: 999\n      runAsNonRoot: true\n      allowPrivilegeEscalation: false\n      readOnlyRootFilesystem: true\n      capabilities:\n        drop: [\"ALL\"]\n      seccompProfile:\n        type: RuntimeDefault\n    resources:\n      requests:\n        cpu: 10m\n        memory: 16Mi\n    # pglayers 系のイメージ自身が /extensions を持つため、init 側は /mnt/extensions へマウントする\n    volumeMounts:\n      - name: pg-extensions\n        mountPath: /mnt/extensions",
                 "preconditions": {
                   "all": [
                     {

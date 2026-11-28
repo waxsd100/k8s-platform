@@ -540,13 +540,13 @@ VelaUX の同じ `Application`（同じ Dev Namespace）に、`statefulset` コ�
 - **永続化（PVC）**: `storage` トレイトで PVC（例: `5Gi`、クラスタ既定の `standard-rwo`）を必ず割り当ててください。指定しないとデータは Pod の一時領域に置かれ、再起動で消えます
 - **パスワード**: Dev Namespace 内に Kubernetes Secret を作成し、コンポーネントの `env`（`valueFrom.secretKeyRef`）から参照します（`POSTGRES_PASSWORD` / `MYSQL_ROOT_PASSWORD` / `MARIADB_ROOT_PASSWORD`）。平文の環境変数に書かないでください
 - **PostgreSQL の拡張は、イメージを替えずに注釈で足します。** DB は公式 `postgres:18` のまま、`annotations` トレイトで
-  `wax100.io/postgres-extensions: "vector"`（カンマ区切り・空白なし）を付けると、
+  `wax100.io/postgres-extensions: "vector,pg_bigm,postgis"`（カンマ区切り・空白なし）を付けると、
   Kyverno（`addons/kyverno/base/clusterpolicy-postgres-extensions.yaml`）が Pod の作成時に拡張のファイルを
   init コンテナで写し、`extension_control_path` / `dynamic_library_path`（PostgreSQL 18 から）で読ませます。
-  あとはアプリで `CREATE EXTENSION vector;`。使える拡張はカタログ（`addons/kyverno/base/configmap-postgres-extensions.yaml`）に
-  あるものだけで、拡張を増やすときはそこに 1 行足します（その拡張が入った PostgreSQL 18 の Debian イメージ）。
-  `pgcrypto`・`pg_trgm`・`hstore` などの contrib は公式イメージに最初から入っているので、注釈は要りません。
-  PostGIS のように別のライブラリに依存する拡張は、この方法では入りません
+  あとはアプリで `CREATE EXTENSION vector;` 等を実行するだけです。使える拡張はカタログ（`addons/kyverno/base/configmap-postgres-extensions.yaml`）に
+  登録された 19 種（`vector`・`vectorscale`・`pg_bigm`・`rum`・`postgis`・`h3`・`pgmq`・`pg_jsonschema`・`pg_graphql`・`pg_partman`・`pg_ivm`・`hypopg`・`pg_repack`・`hll`・`roaringbitmap`・`pg_uuidv7`・`pg_hashids`・`semver`・`ip4r`）で、VelaUX の **「サービスをクイック追加」** からチップ選択で複数まとめて指定できます。
+  `pgcrypto`・`pg_trgm`・`hstore`・`citext`・`uuid-ossp`・`ltree` などの contrib は公式イメージに最初から入っているので、注釈は要りません。
+  `postgis` のように共有ライブラリを持つ拡張は、`pglayers-full:18` の `$ORIGIN` RUNPATH 付き隔離バンドルにより公式 `postgres:18` 上でそのまま動作します
 - **Bitnami の無料イメージ（`bitnami/postgresql`・`bitnami/mysql`）は使わないでください。** Bitnami は 2025 年 8 月に無料イメージの配布を縮小し、
   `docker.io/bitnami/mysql` にはタグが残っておらず、`bitnami/postgresql` も `latest` だけです（Pod を作り直すと pull できなくなるおそれがある）。
   新しく作るときは上の公式イメージにしてください

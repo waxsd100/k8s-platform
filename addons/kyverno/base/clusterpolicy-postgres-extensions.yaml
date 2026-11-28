@@ -9,10 +9,11 @@
 #
 # （KubeVela の Application で annotations トレイト、または StatefulSet の pod template annotations に書く。）
 # 注釈のある Pod が作られるとき、このポリシーが次を足す:
-#   1. emptyDir pg-extensions
+#   1. emptyDir pg-extensions（sizeLimit: 512Mi）
 #   2. 拡張ごとの init コンテナ pg-ext-<名前>。イメージはカタログ（ConfigMap
-#      kyverno/postgres-extensions）のもので、.control・.sql・.so だけを
-#      /extensions/<名前>/{share/extension,lib} に写す
+#      kyverno/postgres-extensions）のもので、標準配置（/usr/share/postgresql/18/extension 等）
+#      または隔離配置（/extensions/<pkg>/{share,lib}、pglayers-full:18 等）から
+#      /mnt/extensions/<名前>/{share/extension,lib} に写す
 #   3. DB のコンテナ（containerPort 5432 を宣言しているもの。バックアップの判定と同じ）に
 #      /extensions を読み取り専用で付け、起動引数に
 #        -c extension_control_path=$system:/extensions/<名前>/share:...
@@ -216,7 +217,7 @@ spec:
                 value:
                   - name: pg-extensions
                     emptyDir:
-                      sizeLimit: 256Mi
+                      sizeLimit: 512Mi
           - list: "[`0`]"
             preconditions:
               all:
@@ -229,7 +230,7 @@ spec:
                 value:
                   name: pg-extensions
                   emptyDir:
-                    sizeLimit: 256Mi
+                    sizeLimit: 512Mi
           - list: "[`0`]"
             preconditions:
               all:
@@ -264,11 +265,34 @@ spec:
                   args:
                     - |
                       set -eu
-                      share=/usr/share/postgresql/18/extension
-                      out="/extensions/${EXTENSION}"
+                      out="/mnt/extensions/${EXTENSION}"
                       mkdir -p "${out}/share/extension" "${out}/lib"
-                      cp "${share}/${EXTENSION}.control" "${share}/${EXTENSION}"--*.sql "${out}/share/extension/"
-                      cp "/usr/lib/postgresql/18/lib/${EXTENSION}.so" "${out}/lib/"
+                      if [ -f "/usr/share/postgresql/18/extension/${EXTENSION}.control" ]; then
+                        share=/usr/share/postgresql/18/extension
+                        cp "${share}/${EXTENSION}.control" "${share}/${EXTENSION}"--*.sql "${out}/share/extension/"
+                        if [ -f "/usr/lib/postgresql/18/lib/${EXTENSION}.so" ]; then
+                          cp "/usr/lib/postgresql/18/lib/${EXTENSION}.so" "${out}/lib/"
+                        fi
+                      else
+                        pkgdir=""
+                        for ctrl in /extensions/*/share/extension/"${EXTENSION}.control"; do
+                          if [ -f "${ctrl}" ]; then
+                            pkgdir="${ctrl%/share/extension/*}"
+                            break
+                          fi
+                        done
+                        if [ -z "${pkgdir}" ]; then
+                          echo "extension not found in image: ${EXTENSION}" >&2
+                          exit 1
+                        fi
+                        cp -rP "${pkgdir}/share/." "${out}/share/"
+                        if [ -d "${pkgdir}/lib" ]; then
+                          for f in "${pkgdir}/lib/"*.so*; do
+                            [ -e "${f}" ] || continue
+                            cp -rP "${f}" "${out}/lib/"
+                          done
+                        fi
+                      fi
                   env:
                     - name: EXTENSION
                       value: "{{ element }}"
@@ -287,9 +311,10 @@ spec:
                     requests:
                       cpu: 10m
                       memory: 16Mi
+                  # pglayers 系のイメージ自身が /extensions を持つため、init 側は /mnt/extensions へマウントする
                   volumeMounts:
                     - name: pg-extensions
-                      mountPath: /extensions
+                      mountPath: /mnt/extensions
           # DB のコンテナに付けて、起動引数で読ませる
           - list: "(type(request.object.spec.containers) == 'array' && request.object.spec.containers) || `[]`"
             preconditions:
