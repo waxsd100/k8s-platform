@@ -1265,7 +1265,7 @@
               "command": [
                 "/app/velaux/server"
               ],
-              "image": "ghcr.io/waxsd100/velaux:kubevela-1.12-ja@sha256:b5057b9a993cc670b0f100485783eef05b7bdf15fe76f067ae61145d2b973104",
+              "image": "ghcr.io/waxsd100/velaux:kubevela-1.12-ja@sha256:8fffae35f79f85ab49cddbd1a2c12165046e5a2106097a8229883d2223c08c46",
               "livenessProbe": {
                 "httpGet": {
                   "path": "/",
