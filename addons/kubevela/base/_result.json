@@ -12204,6 +12204,9 @@
     },
     "kind": "ConfigMap",
     "metadata": {
+      "annotations": {
+        "client.lifecycle.config.k8s.io/mutation": "ignore"
+      },
       "name": "vela-addon-registry",
       "namespace": "vela-system"
     }

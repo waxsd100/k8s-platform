@@ -84,9 +84,9 @@ rules:
       - patch
       - delete
   # VelaQL ビュー / ビルトインレポート / UI スキーマ / vela-addon-registry の参照
-  # （OIDC グループマッピング ConfigMap/velaux-rbac-cm および UI カスタマイズ
-  #   ConfigMap/velaux-configuration の CREATE/UPDATE は ClusterRole/velaux-minimal の
-  #   configmaps 権限＋VAP/Kyverno の専用例外で許可する）
+  # （OIDC グループマッピング ConfigMap/velaux-rbac-cm、UI カスタマイズ
+  #   ConfigMap/velaux-configuration、およびアドオンレジストリ ConfigMap/vela-addon-registry の
+  #   CREATE/UPDATE は ClusterRole/velaux-minimal の configmaps 権限＋VAP/Kyverno の専用例外で許可する）
   - apiGroups:
       - ""
     resources:
