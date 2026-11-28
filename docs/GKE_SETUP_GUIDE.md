@@ -41,6 +41,7 @@ gcloud auth application-default login
 | `registry-cache.tf`    | Artifact Registry のリモートキャッシュ 4 種（60 日保持クリーンアップポリシー付き）                                       |
 | `secrets.tf`           | Cloudflare API トークン・GitHub トークン等の Secret の「器」、ESO のシークレット単位 IAM と GCS `DATA_READ` 監査ログ設定 |
 | `gitops.tf`            | Config Sync 用 Artifact Registry、Cloud Build トリガー、Fleet メンバーシップ                                             |
+| `app-builds.tf`        | アプリ用プライベート Artifact Registry (`apps`)、最小権限ビルド SA (`app-builder-sa`)、アプリ別 Cloud Build トリガー     |
 | `cloudflare-access.tf` | VelaUX UI・Headlamp・Backrest を保護する Cloudflare Access のアプリとポリシー                                            |
 | `cloudflare-tunnel.tf` | Cloudflare Tunnel 本体・ルーティング・DNS、トンネルトークンの Secret Manager への書き込み                                |
 | `cloudflare-zone.tf`   | ゾーン全体の HTTPS 強制・TLS 1.2 以上・HSTS の設定                                                                       |
@@ -70,7 +71,9 @@ terraform apply -var=cloudflare_account_id=   # 1 回目は Cloudflare を外す
 
 > **Cloud Build の GitHub 接続だけは事前にブラウザで作成が必要です。** `gitops.tf` の Cloud Build トリガーは、Cloud Build の**第 2 世代リポジトリ**（`projects/<project>/locations/asia-northeast1/connections/<接続名>/repositories/<リポジトリ名>`）が既に存在していることを前提にしています。GCP コンソールの Cloud Build → リポジトリ →「第 2 世代」で、リージョン `asia-northeast1`・接続名 `var.github_account_name` で GitHub 接続を作り（GitHub App のインストールと認可はブラウザで行う）、続けて `var.github_repo_platform` のリポジトリを**リンク**してから apply してください。
 >
-> トリガーの SA（`cloudbuild-sa`）に付けるのは、`config-sync-repo` への書き込み・ログ書き込み・リポジトリのトークン読み取り（`roles/cloudbuild.readTokenAccessor`）だけです。`roles/cloudbuild.builds.builder` は全リポジトリへの書き込みを含むため付けていません。
+> アプリ用イメージビルド（`app-builds.tf`）は同じ第 2 世代接続配下に Terraform でリポジトリリンク（`google_cloudbuildv2_repository`）とトリガー（`app-build-<app>`）を作成します。Google Cloud Build GitHub App のアクセス許可にビルド対象のアプリリポジトリ（Private 含む）を含めてから `terraform apply` してください。ビルド結果は `asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}` へ push され、GKE ノード（`gke-node` SA）が `imagePullSecrets` なしで pull できます。
+>
+> トリガーの SA（プラットフォーム用 `cloudbuild-sa` / アプリ用 `app-builder-sa`）に付けるのは、それぞれの Artifact Registry リポジトリ限定の書き込み・ログ書き込み・リポジトリのトークン読み取り（`roles/cloudbuild.readTokenAccessor`）だけです。`roles/cloudbuild.builds.builder` は全リポジトリへの書き込みを含むため付けていません。
 
 ### 2.2 作られるノードプール
 

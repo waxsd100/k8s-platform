@@ -98,7 +98,7 @@ sequenceDiagram
 
 ### 2.1 コンテナイメージと Application 定義
 
-アプリのコンテナイメージのビルドは GitHub Actions / Cloud Build 等の外部 CI または手元で行い、Docker Hub・GHCR・Artifact Registry 等へ push します。VelaUX では厳選された 5 種の ComponentDefinition（`webservice`, `worker`, `task`, `cron-task`, `statefulset`）と 25 種の TraitDefinition から宣言的にデプロイします。クラスタ内に特権ビルダーを持たないため、攻撃面・常駐コストともにゼロです。詳細は [KUBEVELA_SETUP.md](KUBEVELA_SETUP.md) を参照してください。
+アプリのコンテナイメージは **Cloud Build → Artifact Registry（`asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}`、`terraform/app-builds.tf` 管理）** でビルド・保管するのが標準です（Private リポジトリも `imagePullSecrets` なしで GKE ノードから直接 pull でき、アプリ側リポジトリに GitHub Actions や `cloudbuild.yaml` を置く必要がありません）。パブリックな Docker Hub / GHCR イメージもそのまま指定できます。VelaUX では厳選された 5 種の ComponentDefinition（`webservice`, `worker`, `task`, `cron-task`, `statefulset`）と 25 種の TraitDefinition から宣言的にデプロイします。クラスタ内に特権ビルダーを持たないため、攻撃面・常駐コストともにゼロです。詳細は [KUBEVELA_SETUP.md](KUBEVELA_SETUP.md) を参照してください。
 
 ### 2.2 公開
 
@@ -194,7 +194,7 @@ PR のマージは**常に手動**です。本番に出るものは必ず人が�
 
 | 事象                                 | 影響                                                                                                                                                                                                                                                               |
 | :----------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Kyverno のレジストリ書き換えポリシー | KubeVela / VelaUX がデプロイするアプリの Pod にも適用される。プライベートレジストリを使う場合は除外設定が必要                                                                                                                                                      |
+| Kyverno のレジストリ書き換えポリシー | KubeVela / VelaUX がデプロイするアプリの Pod にも適用される。`*.pkg.dev`（Artifact Registry の `apps` リポジトリ等）は書き換え対象外のため、プライベートイメージは `apps` リポジトリ経由なら除外設定も `imagePullSecrets` も不要                                   |
 | Kyverno の既定 requests              | requests も limits も書いていないアプリのコンテナに `cpu: 100m` / `memory: 128Mi` の requests が入る（作成時のみ）。requests が 0 のままだとオートスケーラが apps-pool を増やさず、HPA も使用率を計算できないため。本番で変えたいときは overlay で requests を書く |
 | `apps-pool` の上限                   | `apps_pool_max_nodes` を超えるとアプリが Pending になる。VelaUX 側からは「起動しない」ように見える                                                                                                                                                                 |
 | Namespace の間の通信の遮断           | dev（`usage.oam.dev/runtime=target`）と `prod-*` の Pod は同じ Namespace と ingress-nginx からしか受けない（Kyverno の `environment-isolation`）。dev 同士は `dev-to-dev` により通信できる。本番で別のアプリにつなぐなら本番の overlay に NetworkPolicy を足す     |
@@ -203,7 +203,8 @@ PR のマージは**常に手動**です。本番に出るものは必ず人が�
 
 ## 5. 認証情報
 
-- **Cloud Build → Artifact Registry**: `cloudbuild_sa` サービスアカウント（Terraform 管理）
+- **Cloud Build → Artifact Registry（基盤 OCI）**: `cloudbuild-sa` サービスアカウント（`config-sync-repo` 限定、`terraform/gitops.tf`）
+- **Cloud Build → Artifact Registry（アプリイメージ）**: `app-builder-sa` サービスアカウント（`apps` リポジトリ限定、`terraform/app-builds.tf`）
 - **Config Sync → Artifact Registry**: `config-sync-sa` + Workload Identity。リポジトリ認証情報をクラスタに置かない
 - **KubeVela (`vela-core`) → GKE API**: `vela-system/kubevela-vela-core` ServiceAccount（最小権限 `kubevela-vela-core:manager` + VAP `vela-core-cluster-boundary`）
 - **VelaUX → GKE API**: `vela-system/kubevela-ux` ServiceAccount（最小権限 `velaux-minimal` + `velaux-store-datastore` + VAP `velaux-cluster-boundary`）

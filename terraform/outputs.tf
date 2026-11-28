@@ -17,3 +17,13 @@ output "readonly_viewer_email" {
   description = "閲覧専用 SA（Claude Code のクラウド環境から使う。鍵の作り方は docs/GKE_SETUP_GUIDE.md の 8.11）"
   value       = var.readonly_viewer_enabled ? google_service_account.readonly_viewer[0].email : null
 }
+
+output "apps_registry_url" {
+  description = "アプリ用プライベート Artifact Registry のベース URL（VelaUX のコンテナイメージ指定に使用）"
+  value       = local.apps_registry_prefix
+}
+
+output "app_build_images" {
+  description = "Cloud Build トリガーでビルドされるアプリ別のイメージ URL（:latest または :sha-<commit> を付けて指定）"
+  value       = { for k, _ in var.app_build_triggers : k => "${local.apps_registry_prefix}/${k}" }
+}

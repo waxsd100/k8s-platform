@@ -300,3 +300,57 @@ variable "github_repo_platform" {
   description = "Name of the repository linked under that connection (the k8s platform manifests)."
   default     = "waxsd100-k8s-platform"
 }
+
+# =============================================================================
+# アプリコンテナイメージビルド (Cloud Build -> Artifact Registry apps)
+# =============================================================================
+
+variable "app_build_triggers" {
+  type = map(object({
+    github_owner        = optional(string)
+    github_repo         = string
+    branch              = optional(string, "main")
+    dockerfile          = optional(string, "Dockerfile")
+    context             = optional(string, ".")
+    cloudbuild_filename = optional(string)
+    build_timeout       = optional(string, "1200s")
+    disabled            = optional(bool, false)
+  }))
+  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). Private repositories can be configured in gitignored terraform.tfvars."
+  default = {
+    robopolice = {
+      github_repo = "RoboPolice"
+      branch      = "master"
+    }
+  }
+
+  validation {
+    condition     = alltrue([for k, _ in var.app_build_triggers : can(regex("^[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?$", k))])
+    error_message = "app_build_triggers のキー（アプリ名）は英小文字・数字・ハイフンのみ 1〜49 文字で指定してください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for _, v in var.app_build_triggers :
+      (v.github_owner == null || can(regex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$", v.github_owner))) &&
+      can(regex("^[A-Za-z0-9._-]+$", v.github_repo)) &&
+      !contains([".", ".."], v.github_repo) &&
+      can(regex("^[A-Za-z0-9._/-]+$", v.branch)) &&
+      !can(regex("(^/|/$|\\.\\.)", v.branch))
+    ])
+    error_message = "app_build_triggers の github_owner / github_repo / branch の形式が不正です。"
+  }
+
+  validation {
+    condition = alltrue([
+      for _, v in var.app_build_triggers :
+      can(regex("^[^/\\s]\\S*$", v.dockerfile)) &&
+      !can(regex("(^|/)\\.\\.($|/)", v.dockerfile)) &&
+      can(regex("^[^/\\s]\\S*$", v.context)) &&
+      !can(regex("(^|/)\\.\\.($|/)", v.context)) &&
+      (v.cloudbuild_filename == null || (can(regex("^[^/\\s]\\S*$", v.cloudbuild_filename)) && !can(regex("(^|/)\\.\\.($|/)", v.cloudbuild_filename)))) &&
+      can(regex("^[1-9][0-9]*s$", v.build_timeout))
+    ])
+    error_message = "app_build_triggers の dockerfile / context / cloudbuild_filename は空白や親ディレクトリ参照を含まない相対パス、build_timeout は 1200s のような秒指定にしてください。"
+  }
+}
