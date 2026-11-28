@@ -1,17 +1,17 @@
 # KubeVela / VelaUX on GKE セットアップガイド
 
-[KubeVela](https://kubevela.io/)（`vela-core` `1.12.0-alpha.3`）と VelaUX（`ghcr.io/waxsd100/velaux:kubevela-1.12-ja`、`waxsd100/velaux` の `feat/kubevela-1.12` ブランチからビルド）を、シングルクラスタ構成（`multicluster.enabled: false`）かつ外部 DB レス（`--datastore-type=kubeapi`・`--datastore-database=velaux-store`）で GKE 上に構築・運用するためのガイドです。開発環境（Dev）は VelaUX の Web UI から作成・編集でき、本番環境（`prod-*`）は Config Sync による GitOps 管理と VelaUX 上の読取専用可視化（`Production (GitOps Read-Only)`）を両立させます。
+[KubeVela](https://kubevela.io/)（`vela-core` `1.12.0-alpha.3`）と VelaUX（`ghcr.io/waxsd100/velaux:main-ja`、`waxsd100/velaux` の `main` ブランチからビルド）を、シングルクラスタ構成（`multicluster.enabled: false`）かつ外部 DB レス（`--datastore-type=kubeapi`・`--datastore-database=velaux-store`）で GKE 上に構築・運用するためのガイドです。開発環境（Dev）は VelaUX の Web UI から作成・編集でき、本番環境（`prod-*`）は Config Sync による GitOps 管理と VelaUX 上の読取専用可視化（`Production (GitOps Read-Only)`）を両立させます。
 
 ## 1. 構成概要
 
-| 要素                 | 選択                                                                                    | 理由                                                                                                                                      |
-| :------------------- | :-------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
-| コントロールプレーン | `vela-core` `1.12.0-alpha.3`（`addons/kubevela/base`、`vela-system`）                   | シングルクラスタ専用（`multicluster.enabled: false`）で運用し、厳選 48 定義（5 SourceDefinition 含む）と CEL 式 / Definition 継承を提供   |
-| Web UI / API         | `velaux-server` `kubevela-1.12-ja`（`components/infrastructure/velaux`、`vela-system`） | `platform-pool`（Spot）で動作するステートレス Deployment（RWO PVC なし）。`vela-core` と合わせた requests 合計は `150m` CPU / `256Mi` RAM |
-| データストア         | Kubernetes API（`velaux-store` Namespace の ConfigMap）                                 | 外部 Cloud SQL 不要（コスト `$0`）。`velaux-store` は Secret 相当として隔離し、`infra/manifest-backup` で毎日暗号化バックアップ           |
-| 公開・認証           | Cloudflare Tunnel + Cloudflare Access + VelaUX ローカル認証                             | `https://vela.wax100.io` → `velaux-server.vela-system:8000`。Access（`platform_admin_emails`）と `origin_request.access` JWT 検証で保護   |
-| 権限・境界           | 最小権限 RBAC + API サーバー組み込み VAP 3 種 + Kyverno 境界 2 種                       | `cluster-admin` 不使用。`velaux-cluster-boundary`・`vela-core-cluster-boundary`・`vela-application-guard` 等で多層防御                    |
-| 守備範囲             | Dev は GUI 編集可、本番（`prod-*`）は GitOps + 読取専用可視化                           | Dev は `usage.oam.dev/runtime=target` ラベルで識別し gVisor 実行。本番は `Production (GitOps Read-Only)` で状態・トポロジ・ログ閲覧のみ   |
+| 要素                 | 選択                                                                           | 理由                                                                                                                                      |
+| :------------------- | :----------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
+| コントロールプレーン | `vela-core` `1.12.0-alpha.3`（`addons/kubevela/base`、`vela-system`）          | シングルクラスタ専用（`multicluster.enabled: false`）で運用し、厳選 48 定義（5 SourceDefinition 含む）と CEL 式 / Definition 継承を提供   |
+| Web UI / API         | `velaux-server` `main-ja`（`components/infrastructure/velaux`、`vela-system`） | `platform-pool`（Spot）で動作するステートレス Deployment（RWO PVC なし）。`vela-core` と合わせた requests 合計は `150m` CPU / `256Mi` RAM |
+| データストア         | Kubernetes API（`velaux-store` Namespace の ConfigMap）                        | 外部 Cloud SQL 不要（コスト `$0`）。`velaux-store` は Secret 相当として隔離し、`infra/manifest-backup` で毎日暗号化バックアップ           |
+| 公開・認証           | Cloudflare Tunnel + Cloudflare Access + VelaUX ローカル認証                    | `https://vela.wax100.io` → `velaux-server.vela-system:8000`。Access（`platform_admin_emails`）と `origin_request.access` JWT 検証で保護   |
+| 権限・境界           | 最小権限 RBAC + API サーバー組み込み VAP 3 種 + Kyverno 境界 2 種              | `cluster-admin` 不使用。`velaux-cluster-boundary`・`vela-core-cluster-boundary`・`vela-application-guard` 等で多層防御                    |
+| 守備範囲             | Dev は GUI 編集可、本番（`prod-*`）は GitOps + 読取専用可視化                  | Dev は `usage.oam.dev/runtime=target` ラベルで識別し gVisor 実行。本番は `Production (GitOps Read-Only)` で状態・トポロジ・ログ閲覧のみ   |
 
 ### ファイル構成
 
@@ -31,7 +31,7 @@ components/infrastructure/velaux/
 ├── base/
 │   ├── kustomization.yaml
 │   ├── namespace.yaml           # velaux-store (PSS enforce/warn/audit: restricted、Pod なし)
-│   ├── deployment.yaml          # ghcr.io/waxsd100/velaux:kubevela-1.12-ja@sha256:... (kubeapi datastore)
+│   ├── deployment.yaml          # ghcr.io/waxsd100/velaux:main-ja@sha256:... (kubeapi datastore)
 │   ├── service.yaml             # velaux-server (ClusterIP :8000)
 │   ├── rbac.yaml                # velaux-minimal + velaux-store-datastore + 事前作成 kubevela:writer*
 │   ├── networkpolicy.yaml       # velaux-allow-from-cloudflared (:8000) + Egress + velaux-store-deny-all
@@ -126,7 +126,7 @@ kubectl get componentdefinitions -n vela-system
    - **TraitDefinition（25 種）**: `env`, `scaler`, `storage`, `volumes`, `pvc`, `resource`, `expose`, `gateway`, `ingress-1-20`, `annotations`, `labels`, `command`, `init-container`, `sidecar`, `k8s-update-strategy` 等
    - **SourceDefinition（5 種、1.12+）**: `configmap-local`, `vela-config`, `vela-env`, `vela-app`, `vela-component`（SSRF 経路となる `http-get` / `git-file` / `vela-addon` は除外）
    - コンテナイメージはあらかじめ push 済みのイメージを指定します（クラスタ内に privileged ビルダーは置きません）。Private リポジトリや GCP 完結ビルドには `terraform/app-builds.tf` が管理する Cloud Build → Artifact Registry（`asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}`、`imagePullSecrets` 不要）を使用でき、パブリックな Docker Hub / GHCR イメージもそのまま指定できます。
-   - アプリ用 DB / キャッシュ / キュー / 検索 / ストレージはコンポーネント画面の **「サービスをクイック追加」** から **12 種**（PostgreSQL 18 / MySQL 8.0 / MariaDB 11 / MongoDB 8 / Redis 7 / Valkey 8 / NATS 2 / RabbitMQ 4 / Meilisearch / Qdrant / RustFS (S3) / Mailpit）をカテゴリ絞り込み・検索で個別に 1 クリック追加できます（パスワード・API キー用 Secret・`standard-rwo` PVC・内部 Service を自動構成。PostgreSQL 18 は `vector` / `vectorscale` / `pg_bigm` / `postgis` / `pgmq` / `pg_partman` 等 **19 種の拡張** の複数選択や `pg_stat_statements` にも対応）。アプリコンポーネント編集時の **「環境変数を自動入力」** バーで同一アプリ内の各サービス接続変数（`PG*` / `MYSQL_*` / `MONGO_*` / `REDIS_*` / `NATS_*` / `RABBITMQ_*` / `MEILI_*` / `QDRANT_*` / `S3_*` / `SMTP_*`）や環境 Secret の全キーをワンクリックで流し込めます（PostgreSQL 拡張の詳細は [GKE_SETUP_GUIDE.md](GKE_SETUP_GUIDE.md) の §8.8）。
+   - アプリ用 DB / キャッシュ / キュー / 検索 / ストレージはコンポーネント画面の **「サービスをクイック追加」** から **12 種**（PostgreSQL 18 / MySQL 8.0 / MariaDB 11 / MongoDB 8 / Redis 7・8 / Valkey 8 / NATS 2 / RabbitMQ 4 / Meilisearch / Qdrant / RustFS (S3) / Mailpit）をカテゴリ絞り込み・検索で個別に 1 クリック追加できます（パスワード・API キー用 Secret・`standard-rwo` PVC・内部 Service を自動構成）。PostgreSQL 18 の **19 種の拡張**（`vector` / `vectorscale` / `pg_bigm` / `postgis` 等）＋`pg_stat_statements` に加え、MySQL 8.0（`ngram` / `mysql_clone` 等 9 種）・MariaDB 11（`server_audit` / `query_response_time` 等 8 種＋標準 VECTOR）・Redis 8 Modules Pack・Valkey Bundle・MongoDB 8（Replica Set `rs0` 等）・RabbitMQ 4（Stream / MQTT / STOMP / Shovel 等 7 種）・Meilisearch・NATS 2（JetStream 等）の **計 9 サービス** で拡張・プラグインを選択でき、**作成後も** コンポーネント一覧の「PG 拡張」/「拡張機能」や編集画面の「拡張を追加・編集」からいつでも追加・変更できます。アプリコンポーネント編集時の **「環境変数を自動入力」** バーで同一アプリ内の各サービス接続変数（`PG*` / `MYSQL_*` / `MONGO_*` / `REDIS_*` / `NATS_*` / `RABBITMQ_*` / `MEILI_*` / `QDRANT_*` / `S3_*` / `SMTP_*`）や環境 Secret の全キーをワンクリックで流し込めます（PostgreSQL 拡張の詳細は [GKE_SETUP_GUIDE.md](GKE_SETUP_GUIDE.md) の §8.8）。
 3. **Dev の外部公開**: 外からアクセスしたい場合のみ、`gateway`（または `ingress-1-20`）トレイトで **`dev-<app>.wax100.io`** を指定します。`wax100.io` の 1 階層下かつ `dev-` 接頭辞が必須で、本番ホスト名や多段サブドメインは `ingress-hosts-by-environment` が拒否します。
 4. **機密情報の扱い（`kubectl` 不要）**: パスワードや API キーは **VelaUX UI から直接** Dev Namespace の Kubernetes Secret を作成できます（左メニュー **「環境一覧」→ 南京錠アイコン（シークレット）**、または **アプリケーション → 対象環境 →「シークレット」タブ**。PostgreSQL / MySQL / MariaDB / MongoDB / Redis / Valkey / RabbitMQ / Meilisearch / Qdrant / RustFS (S3) プリセット・32文字ランダム生成・GitHub `.env.example` からのキー自動取得・`.env` 一括貼り付け・未作成 `secretKeyRef` の自動検出に対応）。作成された値は書き込み専用で保存後に UI/API へ再表示されず、本番・保護 Namespace では自動的に読取専用になります。Component 側からは `env` の `valueFrom.secretKeyRef` や `storage.secret` で参照してください（環境変数や ConfigMap へ平文直書きすると、本番昇格時に `vela-promote` の機密スキャナが検知して昇格を停止します）。
 
@@ -175,7 +175,7 @@ kubectl delete ns <dev の Namespace>
 
 - **最小権限 RBAC と 3 層境界**: `velaux-server`（`kubevela-ux`）にはクラスタ全体の Secret 読取権限が無く、`velaux-store` の ConfigMap（JWT 署名鍵・bcrypt ハッシュ格納先）も `wax100-cluster-view` / `headlamp-user-view` から隔離しています。依然として Dev 環境の作成・操作とクラスタ状態閲覧が可能な管理画面であるため、Cloudflare Access（`platform_admin_emails`）と VelaUX 認証の二重保護を維持してください。
 - **許可された Definition 以外が使えない理由**: `vela-application-guard` VAP が `addons/kubevela/base/definitions/` の 48 定義と 1:1 で照合し、`k8s-objects` / `raw` / `ref-objects` / `vela-cli` / `apply-terraform-*` や `app.oam.dev/service-account-name`・`service-account` の `privileges`・他 Namespace `topology` を拒否します。新しい Definition を追加したい場合は `addons/kubevela/base/definitions/` と `addons/kyverno/base/validatingadmissionpolicy-vela-core-boundary.yaml`（および必要なら `components/infrastructure/vela-promote/base/promote.rb`）をセットで PR レビューして追加してください。
-- **イメージのダイジェスト固定**: `oamdev/vela-core:v1.12.0-alpha.3@sha256:...`（`addons/kubevela/base/kustomization.yaml`）および `ghcr.io/waxsd100/velaux:kubevela-1.12-ja@sha256:...`（`components/infrastructure/velaux/base/deployment.yaml`、`waxsd100/velaux` の `feat/kubevela-1.12` ブランチからビルド）は digest 固定です。アップグレード時はチャート版・イメージタグ・digest を同時に更新し、`cargo make pre-commit` で `op: test` パッチガード・`check-backup-consistency.sh`・`_result.json` 差分を確認してください。
+- **イメージのダイジェスト固定**: `oamdev/vela-core:v1.12.0-alpha.3@sha256:...`（`addons/kubevela/base/kustomization.yaml`）および `ghcr.io/waxsd100/velaux:main-ja@sha256:...`（`components/infrastructure/velaux/base/deployment.yaml`、`waxsd100/velaux` の `main` ブランチからビルド）は digest 固定です。アップグレード時はチャート版・イメージタグ・digest を同時に更新し、`cargo make pre-commit` で `op: test` パッチガード・`check-backup-consistency.sh`・`_result.json` 差分を確認してください。
 - **Spot ノード回収時の挙動**: `vela-core` と `velaux-server` は RWO PVC を持たないステートレス Deployment（状態は Kubernetes API / `velaux-store` に保存）のため、Spot 退避時は数十秒で再起動・復旧します。稼働中のアプリ Pod には影響しません。
 - **Kyverno のイメージ書き換え**: `oamdev/vela-core` は Docker Hub 由来のため `docker-hub-cache`、`ghcr.io/waxsd100/velaux` は GHCR 由来のため `ghcr-cache` 経由に書き換わります。
 
