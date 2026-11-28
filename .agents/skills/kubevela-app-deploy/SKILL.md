@@ -69,9 +69,9 @@ API キー・Bot トークン・DB パスワード等を環境変数や ConfigMa
 
 **VelaUX UI から作成（標準・`kubectl` 不要）**:
 
-- アプリ作成前: 左メニュー **「環境」** → 対象環境 `dev-<app>` の **鍵アイコン（シークレット）** → **「シークレット作成」**
-- アプリ作成後: 対象アプリ → 環境 `dev-<app>` → **「シークレット」タブ** → **「シークレット作成」**
-- 複数キーは **「`.env` から一括入力」** で貼り付け可能。保存後の値は書き込み専用で非表示になり、一覧のキー名タグをクリックすると `secretKeyRef` YAML をコピーできます。
+- アプリ作成前: 左メニュー **「環境一覧」** → 対象環境 `dev-<app>` の **南京錠アイコン（シークレット）** → **「シークレット作成」**
+- アプリ作成後: 対象アプリ → 環境 `dev-<app>` → **「シークレット」タブ** → **「シークレット作成」**（コンポーネントが参照中の未作成シークレット・不足キーがあれば自動で補完ボタンが出ます）
+- 既知のキーは **プリセット（PostgreSQL / MySQL / Redis・ランダムパスワード自動生成）**・**「GitHub `.env.example` 取得」**（`owner/repo` 指定で機密キーを自動抽出）・**「`.env` から一括入力」**・各行の **ランダム生成ボタン** で入力できます。
 
 （`kubectl` で作成したい場合は `kubectl --context wax100-dev -n dev-<app> create secret generic <app>-secret --from-literal=API_KEY='...'` も引き続き使えます。）
 
@@ -82,6 +82,8 @@ API キー・Bot トークン・DB パスワード等を環境変数や ConfigMa
 `Develop` プロジェクト → **「アプリケーション」→「新規作成」**:
 
 - **名前**: `<app>` / **環境**: `dev-<app>`
+- **DB / Redis の追加（1クリック）**: コンポーネント画面の **「DB / Redis をクイック追加」** から **PostgreSQL 18 だけ / Redis 7 だけ / MySQL 8.0 だけ** を個別に作成できます（DB はランダムパスワード Secret・`standard-rwo` PVC・`pgvector` トグルまで自動構成）。
+- **アプリコンポーネントの環境変数自動入力**: コンポーネント作成・編集画面の **「環境変数を自動入力」** バーから、同一アプリ内の DB / Redis 接続変数（`PGHOST` / `PGPORT` / `PGDATABASE` / `PGUSER` / `PGPASSWORD`・`REDIS_HOST` 等）および環境 Secret の全キーを 1 クリックで `env:` へ流し込めます。
 - コンテナイメージは事前に push 済みのものを使用（クラスタ内にビルダーは置かない）。
   - **GCP 完結 / Private リポ（推奨）**: `terraform/app-builds.tf`（`var.app_build_triggers`）にリポジトリを登録すると、Cloud Build が自動で `asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}` へ push し、GKE ノードが `imagePullSecrets` なしで pull できます。
   - **Public イメージ**: Docker Hub / GHCR（`ghcr.io` は Public のみ `ghcr-cache` 経由で pull 可）もそのまま指定可能。
