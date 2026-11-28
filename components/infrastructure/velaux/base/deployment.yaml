@@ -1,4 +1,4 @@
-# VelaUX Web UI / API サーバ (ghcr.io/waxsd100/velaux:kubevela-1.12-ja、waxsd100/velaux@feat/kubevela-1.12 由来) の宣言的デプロイメント。
+# VelaUX Web UI / API サーバ (ghcr.io/waxsd100/velaux:main-ja、waxsd100/velaux@main 由来) の宣言的デプロイメント。
 # 外部 DB (Cloud SQL PostgreSQL) を使わず、K8s API データストア (--datastore-type=kubeapi,
 # --datastore-database=velaux-store) で状態を保存する。
 apiVersion: apps/v1
@@ -42,7 +42,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: velaux-server
-          image: ghcr.io/waxsd100/velaux:kubevela-1.12-ja@sha256:eb48590a426772553e2527f810358d0ec5c78c6f81b8a246ee93a04504a472ec
+          image: ghcr.io/waxsd100/velaux:main-ja@sha256:6bf0f95dd0025c88ebaa691a9d12f2926130c64663c149157dc43ba7aa460e38
           # NOTE: VelaUX の Dockerfile は Entrypoint: null / Cmd: ["server"] のため、
           #       args を渡す場合は実行バイナリ /app/velaux/server を command で明示する。
           command:

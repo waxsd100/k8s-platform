@@ -153,7 +153,7 @@ rules:
       - kubevela:writer:binding
     verbs:
       - get
-  # 上流 VelaUX (kubevela-1.12-ja) は RoleBinding に対し list/watch/patch を一切行わず、
+  # 上流 VelaUX (main-ja) は RoleBinding に対し list/watch/patch を一切行わず、
   # kubevela:writer:binding および kubevela:writer:application:binding の 2 件に対する
   # Get/Create/Update/Delete のみを実行するため、resourceNames と verbs を最小化する。
   #
