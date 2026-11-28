@@ -125,7 +125,7 @@ kubectl get componentdefinitions -n vela-system
    - **ComponentDefinition（5 種）**: `webservice`, `worker`, `task`, `cron-task`, `statefulset`
    - **TraitDefinition（25 種）**: `env`, `scaler`, `storage`, `volumes`, `pvc`, `resource`, `expose`, `gateway`, `ingress-1-20`, `annotations`, `labels`, `command`, `init-container`, `sidecar`, `k8s-update-strategy` 等
    - **SourceDefinition（5 種、1.12+）**: `configmap-local`, `vela-config`, `vela-env`, `vela-app`, `vela-component`（SSRF 経路となる `http-get` / `git-file` / `vela-addon` は除外）
-   - コンテナイメージはあらかじめ Docker Hub / GHCR / Artifact Registry 等へ push 済みのイメージを指定します（クラスタ内に privileged ビルダーは置きません）。
+   - コンテナイメージはあらかじめ push 済みのイメージを指定します（クラスタ内に privileged ビルダーは置きません）。Private リポジトリや GCP 完結ビルドには `terraform/app-builds.tf` が管理する Cloud Build → Artifact Registry（`asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}`、`imagePullSecrets` 不要）を使用でき、パブリックな Docker Hub / GHCR イメージもそのまま指定できます。
    - アプリ用 DB（PostgreSQL 18 / MySQL 8.0 / MariaDB 等）も同じ Application 内の `statefulset` コンポーネント + `storage`（PVC）トレイトで同居させられます。PostgreSQL 拡張（`vector` 等）が必要な場合は `annotations` トレイトで `wax100.io/postgres-extensions: "vector"` を付与してください（詳細は [GKE_SETUP_GUIDE.md](GKE_SETUP_GUIDE.md) の §8.8）。
 3. **Dev の外部公開**: 外からアクセスしたい場合のみ、`gateway`（または `ingress-1-20`）トレイトで **`dev-<app>.wax100.io`** を指定します。`wax100.io` の 1 階層下かつ `dev-` 接頭辞が必須で、本番ホスト名や多段サブドメインは `ingress-hosts-by-environment` が拒否します。
 4. **機密情報の扱い**: パスワードや API キーは Dev Namespace 内に手動で Kubernetes Secret を作成し、Component の `env`（`valueFrom.secretKeyRef`）や `storage.secret` から参照してください。環境変数や ConfigMap に平文の機密を書くと、本番昇格時に `vela-promote` の機密スキャナが検知して昇格を停止します。

@@ -35,3 +35,17 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 
 # Claude Code のクラウド環境から読む閲覧専用 SA（claude-readonly）を作る場合（既定は false）。
 # readonly_viewer_enabled = true
+
+# アプリ用 Cloud Build トリガーを追加・上書きする場合（既定は robopolice のみ登録済み）。
+# Private リポジトリ名など公開リポジトリに書きたくないアプリはここ（gitignored）へ追記する。
+# NOTE: ここで定義すると variables.tf の既定値を上書きするため、robopolice も残す場合は併記すること。
+# app_build_triggers = {
+#   robopolice = {
+#     github_repo = "RoboPolice"
+#     branch      = "master"
+#   }
+#   my-private-app = {
+#     github_repo = "my-private-app"
+#     branch      = "main"
+#   }
+# }

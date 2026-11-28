@@ -72,14 +72,16 @@ kubectl --context wax100-dev -n dev-<app> create secret generic <app>-secret \
   --from-literal=API_KEY='...'
 ```
 
-コンポーネント側からは `env` トレイトの `valueFrom.secretKeyRef`（または `storage.secret`）で参照します。
+コンポーネント側からはコンポーネントの `env` プロパティの `valueFrom.secretKeyRef`（または `storage.secret`）で参照します（`env` トレイトは平文専用のため不可）。
 
 ### Step 4: アプリケーションを作成
 
 `Develop` プロジェクト → **「アプリケーション」→「新規作成」**:
 
 - **名前**: `<app>` / **環境**: `dev-<app>`
-- コンテナイメージは事前に Docker Hub / GHCR / Artifact Registry へ push 済みのものを使用（クラスタ内にビルダーは置かない）。
+- コンテナイメージは事前に push 済みのものを使用（クラスタ内にビルダーは置かない）。
+  - **GCP 完結 / Private リポ（推奨）**: `terraform/app-builds.tf`（`var.app_build_triggers`）にリポジトリを登録すると、Cloud Build が自動で `asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}` へ push し、GKE ノードが `imagePullSecrets` なしで pull できます。
+  - **Public イメージ**: Docker Hub / GHCR（`ghcr.io` は Public のみ `ghcr-cache` 経由で pull 可）もそのまま指定可能。
 
 #### 利用可能な厳選 48 定義（`vela-application-guard` 許可リスト）
 
@@ -100,7 +102,7 @@ kubectl --context wax100-dev -n dev-<app> create secret generic <app>-secret \
 
 #### 補足・禁止事項
 
-- **PostgreSQL 拡張（`pgvector` 等）を使う場合**: DB コンポーネントに `annotations` トレイトで `wax100.io/postgres-extensions: "vector"` を付与してください。
+- **PostgreSQL 18 の永続化と拡張**: 公式 `postgres:18` を `statefulset`（`ports`: `5432` / `expose: true`）で配置し、`storage` トレイトの PVC マウント先は必ず **`/var/lib/postgresql`** にしてください（PG 18 の `PGDATA=/var/lib/postgresql/18/docker` 仕様のため `/var/lib/postgresql/data` は起動不可）。`pgvector` 等を使う場合は `annotations` トレイトで `wax100.io/postgres-extensions: "vector"` を付与してください。
 - **使用不可（VAP が拒否）**: `k8s-objects` / `raw` / `ref-objects` / `vela-cli` / `apply-terraform-*` / `daemon` / `helm`、`app.oam.dev/{service-account-name,username,group}` アノテーション、`service-account` の `privileges`、他 Namespace や非 `local` クラスタ向けの `topology`、`hostPath` ボリューム、`type: ExternalName` Service。
 
 ## 4. Dev 環境のデバッグ（port-forward）
