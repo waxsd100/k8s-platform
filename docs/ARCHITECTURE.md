@@ -102,7 +102,7 @@ graph TD
 | VelaUX イメージ                                | kubevela-1.12-ja + digest 固定（`waxsd100/velaux@feat/kubevela-1.12`） | `components/infrastructure/velaux/base/deployment.yaml`            |
 | 共通ユーティリティ (`ruby` / `alpine/kubectl`) | `3.4.13-bookworm` / `1.35.4` + digest 固定                             | `backup`・`vela-promote` の 2 か所で共通固定                       |
 | cloudflared                                    | 2026.9.1 + digest 固定                                                 | `components/infrastructure/cloudflared/base/cloudflared.yaml`      |
-| pgvector（PG 18 拡張用）                       | 0.8.7-pg18-trixie + digest 固定                                        | `addons/kyverno/base/configmap-postgres-extensions.yaml`           |
+| pgvector / pglayers-full（PG 18 拡張 19 種用） | 0.8.7-pg18-trixie / 18 + digest 固定                                   | `addons/kyverno/base/configmap-postgres-extensions.yaml`           |
 | alpine/socat（中継 Pod）                       | 1.8.1.3 + digest 固定                                                  | `hack/dev-port-forward.sh`                                         |
 | ingress-nginx チャート                         | 4.15.1                                                                 | `components/infrastructure/nginx-ingress/base`                     |
 | Kyverno チャート                               | 3.9.1                                                                  | `addons/kyverno/base`                                              |

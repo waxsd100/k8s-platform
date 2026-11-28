@@ -2,22 +2,22 @@
 # PostgreSQL の拡張のカタログ（clusterpolicy-postgres-extensions.yaml が読む）
 #
 # キー = 拡張の名前（CREATE EXTENSION の名前。Pod の注釈 wax100.io/postgres-extensions に書く名前）
-# 値   = その拡張が入った PostgreSQL 18 の Debian イメージ（公式 postgres:18 を元にしたもの）。
-#        Kyverno が init コンテナとして起動し、次の 3 つだけを Pod の emptyDir に写す:
-#          /usr/share/postgresql/18/extension/<名前>.control
-#          /usr/share/postgresql/18/extension/<名前>--*.sql
-#          /usr/lib/postgresql/18/lib/<名前>.so
-#        DB 本体は公式 postgres のイメージのまま動き、extension_control_path /
+# 値   = その拡張が入った PostgreSQL 18 の Debian (trixie) イメージ。
+#        Kyverno が init コンテナとして起動し、次のいずれかの配置から Pod の emptyDir へ写す:
+#          1. 標準配置: /usr/share/postgresql/18/extension/<名前>.{control,--*.sql} と
+#             /usr/lib/postgresql/18/lib/<名前>.so（pgvector 等）
+#          2. 隔離配置: /extensions/<pkg>/{share,lib}（pglayers-full:18 等。$ORIGIN RUNPATH で
+#             依存ライブラリを自己完結させており、PostGIS や pgmq のような SQL のみの拡張も動く）
+#        DB 本体は公式 postgres:18 のイメージのまま動き、extension_control_path /
 #        dynamic_library_path（PostgreSQL 18 から）で写したものを読む。
 #
-# 足してよいのは、.so が PostgreSQL と libc 以外のライブラリに依存しない拡張だけ
-# （pgvector・pg_ivm・hypopg など）。PostGIS のように別のライブラリ（libgeos など）が要るものは
-# 写しても読めない。pgcrypto・pg_trgm・hstore などの contrib は公式イメージに最初から入って
-# いるので、ここに足さずに CREATE EXTENSION するだけでよい。
+# ここに登録するのは shared_preload_libraries 不要で、公式 postgres:18 + 通常の pg_dump
+# バックアップとそのまま両立する拡張（CREATE EXTENSION で即利用できるもの）に絞る。
+# pgcrypto・pg_trgm・hstore・citext・uuid-ossp・ltree などの contrib は公式イメージに
+# 最初から入っているので、ここに足さずに CREATE EXTENSION するだけでよい。
 #
-# イメージは Artifact Registry のキャッシュ経由で書く（Kyverno の registry-mirror は、この
-# ポリシーが足した init コンテナの後で動くとは限らないため）。Debian の版（trixie など）は
-# 公式 postgres:18 の既定に揃える（.so がビルドされた libc と合わせる）。
+# イメージは Artifact Registry のキャッシュ経由 + @sha256: ダイジェスト固定で書く
+# （Kyverno の registry-mirror は、このポリシーが足した init コンテナの後で動くとは限らないため）。
 # =============================================================================
 apiVersion: v1
 kind: ConfigMap
@@ -25,7 +25,31 @@ metadata:
   name: postgres-extensions
   namespace: kyverno
 data:
+  # AI / ベクトル検索
   vector: asia-northeast1-docker.pkg.dev/wax100/docker-hub-cache/pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+  vectorscale: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  # 全文検索（日本語・CJK / スコア付き検索）
+  pg_bigm: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  rum: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  # 地理空間（GIS / 六角形グリッド）
+  postgis: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  h3: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  # キュー・JSON Schema・GraphQL
+  pgmq: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  pg_jsonschema: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  pg_graphql: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  # 運用・チューニング・分析
+  pg_partman: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  pg_ivm: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  hypopg: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  pg_repack: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  hll: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  roaringbitmap: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  # データ型・ID
+  pg_uuidv7: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  pg_hashids: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  semver: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
+  ip4r: asia-northeast1-docker.pkg.dev/wax100/ghcr-cache/pglayers/pglayers-full:18@sha256:d4cad78763e8e902060014b6ee789fcfbe99d4ef6a4c2f5bfa66043b9b6e8c52
 ---
 # admission controller がカタログを読む権限（clusterpolicy-postgres-extensions.yaml の context）
 apiVersion: rbac.authorization.k8s.io/v1
