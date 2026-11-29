@@ -1272,7 +1272,7 @@
                   "value": "true"
                 }
               ],
-              "image": "ghcr.io/waxsd100/velaux:main-ja@sha256:13d105c0b4191d628d93cdab5e32ea7ca7ef592694632f72e9b992d87e73fba8",
+              "image": "ghcr.io/waxsd100/velaux:main-ja@sha256:c26e81a64df51ba81d8c9364e15da28e78d5f7d5066894df66c0261b45f18411",
               "livenessProbe": {
                 "httpGet": {
                   "path": "/",
