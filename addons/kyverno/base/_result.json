@@ -79671,8 +79671,8 @@
           "message": "VelaUX の ServiceAccount から保護対象 Namespace（システム・プラットフォーム・prod-*・Config Sync 管理下）や usage.oam.dev/runtime=target を持たない Namespace を変更・接続することはできません （許可される例外は vela-system の Lease/apiserver-lock・設定用 Secret・ConfigMap/velaux-rbac-cm・ ConfigMap/velaux-configuration・ConfigMap/vela-addon-registry、velaux-store の ConfigMap のみです）。"
         },
         {
-          "expression": "request.operation != 'CONNECT' && (\n\n  (variables.reqNs != '' && !(request.resource.group == '' && request.resource.resource == 'namespaces')) ||\n  (request.resource.group == '' && request.resource.resource == 'namespaces' && variables.reqSubResource == '' && request.operation in ['CREATE', 'UPDATE']) ||\n  (request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'authorization.k8s.io' && request.resource.resource in ['selfsubjectaccessreviews', 'selfsubjectrulesreviews']) ||\n  (request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'authentication.k8s.io' && request.resource.resource == 'selfsubjectreviews')\n)",
-          "message": "VelaUX の ServiceAccount から CONNECT 操作やクラスタ全体リソース （ClusterRole・ClusterRoleBinding・Webhook・VAP・ClusterPolicy・CRD・Node・PV・StorageClass・ResourceTracker・Namespace DELETE 等）を 実行することはできません。"
+          "expression": "request.operation != 'CONNECT' && (\n\n  (variables.reqNs != '' && !(request.resource.group == '' && request.resource.resource == 'namespaces')) ||\n  (request.resource.group == '' && request.resource.resource == 'namespaces' && variables.reqSubResource == '' && request.operation in ['CREATE', 'UPDATE']) ||\n  variables.isAllowedDevNamespaceDelete ||\n  (request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'authorization.k8s.io' && request.resource.resource in ['selfsubjectaccessreviews', 'selfsubjectrulesreviews']) ||\n  (request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'authentication.k8s.io' && request.resource.resource == 'selfsubjectreviews')\n)",
+          "message": "VelaUX の ServiceAccount から CONNECT 操作や許可外のクラスタ全体リソース （ClusterRole・ClusterRoleBinding・Webhook・VAP・ClusterPolicy・CRD・Node・PV・StorageClass・ResourceTracker・保護または昇格済み Namespace DELETE 等）を 実行することはできません。"
         },
         {
           "expression": "!(request.resource.group in [\n\n  'admissionregistration.k8s.io',\n  'apiextensions.k8s.io',\n  'apiregistration.k8s.io',\n  'certificates.k8s.io',\n  'cilium.io',\n  'cloud.google.com',\n  'configmanagement.gke.io',\n  'configsync.gke.io',\n  'cue.oam.dev',\n  'external-secrets.io',\n  'flowcontrol.apiserver.k8s.io',\n  'gateway.networking.k8s.io',\n  'generators.external-secrets.io',\n  'kpt.dev',\n  'kyverno.io',\n  'net.gke.io',\n  'networking.gke.io',\n  'node.k8s.io',\n  'openreports.io',\n  'policies.kyverno.io',\n  'reports.kyverno.io',\n  'resource.k8s.io',\n  'scheduling.k8s.io',\n  'snapshot.storage.k8s.io',\n  'storage.k8s.io',\n  'wgpolicyk8s.io'\n]) && !(\n\n  request.resource.group == 'networking.k8s.io' &&\n  request.resource.resource == 'networkpolicies'\n) && !(\n\n  request.resource.group == 'core.oam.dev' &&\n  request.resource.resource in [\n    'componentdefinitions',\n    'traitdefinitions',\n    'policydefinitions',\n    'workflowstepdefinitions',\n    'workloaddefinitions',\n    'sourcedefinitions',\n    'definitionrevisions',\n    'applicationrevisions',\n    'resourcetrackers'\n  ]\n) && !(\n\n  request.resource.group == 'config.oam.dev' &&\n  request.resource.resource == 'configtemplates'\n) && !(\n\n  request.resource.group == '' &&\n  request.resource.resource == 'secrets' &&\n  !variables.isAllowedVelaSystemSecret &&\n  !variables.isAllowedDevSecret\n) && !(\n\n  request.resource.group == '' &&\n  (\n    (request.resource.resource == 'serviceaccounts' && variables.reqSubResource == 'token') ||\n    (request.resource.resource == 'pods' && variables.reqSubResource in ['exec', 'attach', 'portforward', 'proxy', 'ephemeralcontainers']) ||\n    (request.resource.resource == 'services' && variables.reqSubResource == 'proxy') ||\n    (request.resource.resource == 'nodes')\n  )\n)",
@@ -79755,6 +79755,10 @@
         {
           "expression": "variables.isAllowedApiserverLockLease || variables.isAllowedVelaSystemSecret || variables.isAllowedVelauxRbacConfigMap || variables.isAllowedVelauxConfigurationConfigMap || variables.isAllowedVelaAddonRegistryConfigMap || variables.isAllowedVelauxStoreConfigMap",
           "name": "isAllowedVelaSystemOrStoreOp"
+        },
+        {
+          "expression": "request.resource.group == '' && request.resource.resource == 'namespaces' && variables.reqSubResource == '' && request.operation == 'DELETE' && variables.targetNs != '' && !variables.isProtectedNamespaceName && oldObject != null && type(oldObject) == type({}) && has(oldObject.metadata) && type(oldObject.metadata) == type({}) && variables.oldObjName != '' && (variables.reqName == '' || variables.reqName == variables.oldObjName) && has(oldObject.metadata.labels) && type(oldObject.metadata.labels) == type({}) && 'usage.oam.dev/runtime' in oldObject.metadata.labels && type(oldObject.metadata.labels['usage.oam.dev/runtime']) == string && oldObject.metadata.labels['usage.oam.dev/runtime'] == 'target' && !(\n\n  'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&\n  type(oldObject.metadata.labels['app.kubernetes.io/managed-by']) == string &&\n  oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'configmanagement.gke.io'\n) && !(\n\n  'wax100.io/promote' in oldObject.metadata.labels &&\n  type(oldObject.metadata.labels['wax100.io/promote']) == string &&\n  oldObject.metadata.labels['wax100.io/promote'] == 'true'\n)",
+          "name": "isAllowedDevNamespaceDelete"
         }
       ]
     }
@@ -84439,6 +84443,55 @@
             "deny": {},
             "failureAction": "Enforce",
             "message": "システム・プラットフォームおよび本番（prod / prod-*）の Namespace は Config Sync だけが管理します。 VelaUX では dev-<アプリ名> などの Dev 用 Namespace を使用してください。"
+          }
+        },
+        {
+          "match": {
+            "any": [
+              {
+                "resources": {
+                  "kinds": [
+                    "Namespace"
+                  ],
+                  "operations": [
+                    "DELETE"
+                  ]
+                },
+                "subjects": [
+                  {
+                    "kind": "ServiceAccount",
+                    "name": "kubevela-ux",
+                    "namespace": "vela-system"
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "deny-velaux-delete-non-dev-or-promoted-namespace",
+          "validate": {
+            "deny": {
+              "conditions": {
+                "any": [
+                  {
+                    "key": "{{ (type(request.oldObject.metadata.labels.\"usage.oam.dev/runtime\") == 'string' && request.oldObject.metadata.labels.\"usage.oam.dev/runtime\") || '' }}",
+                    "operator": "NotEquals",
+                    "value": "target"
+                  },
+                  {
+                    "key": "{{ (type(request.oldObject.metadata.labels.\"app.kubernetes.io/managed-by\") == 'string' && request.oldObject.metadata.labels.\"app.kubernetes.io/managed-by\") || '' }}",
+                    "operator": "Equals",
+                    "value": "configmanagement.gke.io"
+                  },
+                  {
+                    "key": "{{ (type(request.oldObject.metadata.labels.\"wax100.io/promote\") == 'string' && request.oldObject.metadata.labels.\"wax100.io/promote\") || '' }}",
+                    "operator": "Equals",
+                    "value": "true"
+                  }
+                ]
+              }
+            },
+            "failureAction": "Enforce",
+            "message": "VelaUX から削除できるのは本番未昇格の Dev Namespace（usage.oam.dev/runtime=target かつ Config Sync 管理外）のみです。"
           }
         }
       ],

@@ -385,7 +385,8 @@
           "watch",
           "create",
           "update",
-          "patch"
+          "patch",
+          "delete"
         ]
       },
       {
@@ -1265,7 +1266,7 @@
               "command": [
                 "/app/velaux/server"
               ],
-              "image": "ghcr.io/waxsd100/velaux:main-ja@sha256:846a12ecee3a4bb71ef637e5e7e448814e34acc0d1a4f56d26878ee5aa531d7c",
+              "image": "ghcr.io/waxsd100/velaux:main-ja@sha256:01c2189e1cbc6bd12362f1850f8f28da55e6521993617418e84f25e973365619",
               "livenessProbe": {
                 "httpGet": {
                   "path": "/",

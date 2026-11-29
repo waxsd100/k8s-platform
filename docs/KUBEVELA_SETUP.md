@@ -160,16 +160,14 @@ kubectl get componentdefinitions -n vela-system
 
 ## 5. 不要になった Dev Namespace の削除
 
-API サーバー組み込み VAP `velaux-cluster-boundary` は、gVisor（`run-dev-in-gvisor`）およびネットワーク隔離（`environment-isolation`）の回避を防ぐため、VelaUX SA（`kubevela-ux`）による Dev Namespace からの `usage.oam.dev/runtime=target` ラベル剥奪と Namespace 削除を意図的に禁止しています。
+VelaUX UI の「環境」または「配信ターゲット」画面から、不要になった Dev 環境（`usage.oam.dev/runtime=target` かつ本番未昇格）を Kubernetes Namespace ごと削除できます。また、環境・ターゲットを先に削除して残った未使用の Dev Namespace も、画面上部のバナーから 1 クリックで削除できます。
 
-そのため、使わなくなった Dev 環境を片付けるときは次の手順で行います。
+API サーバー組み込み VAP `velaux-cluster-boundary` および Kyverno `velaux-namespace-boundary` により、以下は引き続き厳格に拒否されます。
 
-1. VelaUX UI で該当する Application・Environment・Target を削除します。
-2. 管理者コンテキスト（`wax100-admin`）から Namespace を直接削除します。
+- 既存の Dev Namespace からの `usage.oam.dev/runtime=target` ラベル剥奪（gVisor・ネットワーク隔離の迂回防止）
+- 保護対象 Namespace（`default` / `prod` / `prod-*` / システム・プラットフォーム全般）・Config Sync 管理下・本番昇格中（`wax100.io/promote=true`）の Namespace 削除
 
-```powershell
-kubectl delete ns <dev の Namespace>
-```
+（`wax100.io/promote=true` が付いた Dev Namespace を削除したい場合は、管理者コンテキスト `wax100-admin` からラベルを外すか `kubectl delete ns <dev の Namespace>` を実行してください。）
 
 ## 6. 運用上の注意・アップグレード
 
@@ -193,9 +191,9 @@ kubectl delete ns <dev の Namespace>
 
 ### よくあるエラーと確認コマンド
 
-| 症状                                        | 確認先・対処                                                                                                                                           |
-| :------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VelaUX にアクセスできない / 502             | `kubectl get pods -n vela-system`、`kubectl logs -n vela-system deploy/velaux-server`、`kubectl logs -n infra deploy/cloudflared` を確認               |
-| Application 作成時に Admission 拒否         | `vela-application-guard` / `velaux-cluster-boundary` / `ingress-hosts-by-environment` のメッセージを確認（許可外 Definition・`dev-` 以外のホスト名等） |
-| `pj-production` で Config Sync ドリフト     | `pj-production` に `client.lifecycle.config.k8s.io/mutation: ignore` アノテーションが付いているか確認（§2.3）                                          |
-| Dev Namespace が消せない / ラベルを外せない | 仕様です。§5 のとおり VelaUX で Application / Environment / Target を削除したあと、`wax100-admin` から `kubectl delete ns <dev の Namespace>` を実行   |
+| 症状                                      | 確認先・対処                                                                                                                                           |
+| :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VelaUX にアクセスできない / 502           | `kubectl get pods -n vela-system`、`kubectl logs -n vela-system deploy/velaux-server`、`kubectl logs -n infra deploy/cloudflared` を確認               |
+| Application 作成時に Admission 拒否       | `vela-application-guard` / `velaux-cluster-boundary` / `ingress-hosts-by-environment` のメッセージを確認（許可外 Definition・`dev-` 以外のホスト名等） |
+| `pj-production` で Config Sync ドリフト   | `pj-production` に `client.lifecycle.config.k8s.io/mutation: ignore` アノテーションが付いているか確認（§2.3）                                          |
+| 昇格済み Dev Namespace が UI から消せない | `wax100.io/promote=true` 保護が効いています。§5 のとおり `wax100-admin` からラベル解除または `kubectl delete ns <dev の Namespace>` を実行             |

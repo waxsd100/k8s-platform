@@ -255,3 +255,31 @@ spec:
           システム・プラットフォームおよび本番（prod / prod-*）の Namespace は Config Sync だけが管理します。
           VelaUX では dev-<アプリ名> などの Dev 用 Namespace を使用してください。
         deny: {}
+    - name: deny-velaux-delete-non-dev-or-promoted-namespace
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+              operations:
+                - DELETE
+            subjects:
+              - kind: ServiceAccount
+                name: kubevela-ux
+                namespace: vela-system
+      validate:
+        failureAction: Enforce
+        message: >-
+          VelaUX から削除できるのは本番未昇格の Dev Namespace（usage.oam.dev/runtime=target かつ Config Sync 管理外）のみです。
+        deny:
+          conditions:
+            any:
+              - key: '{{ (type(request.oldObject.metadata.labels."usage.oam.dev/runtime") == ''string'' && request.oldObject.metadata.labels."usage.oam.dev/runtime") || '''' }}'
+                operator: NotEquals
+                value: target
+              - key: '{{ (type(request.oldObject.metadata.labels."app.kubernetes.io/managed-by") == ''string'' && request.oldObject.metadata.labels."app.kubernetes.io/managed-by") || '''' }}'
+                operator: Equals
+                value: configmanagement.gke.io
+              - key: '{{ (type(request.oldObject.metadata.labels."wax100.io/promote") == ''string'' && request.oldObject.metadata.labels."wax100.io/promote") || '''' }}'
+                operator: Equals
+                value: "true"
