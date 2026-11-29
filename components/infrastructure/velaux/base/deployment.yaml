@@ -54,6 +54,9 @@ spec:
             - --enable-cel-expressions
             - --bind-addr=0.0.0.0:8000
             - --disable-statistic-cronJob=true
+          env:
+            - name: VELAUX_DISABLE_PROJECT_NAMESPACE
+              value: "true"
           ports:
             - name: http
               containerPort: 8000
