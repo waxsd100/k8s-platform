@@ -248,7 +248,7 @@ rules:
       - get
       - list
       - watch
-  # Dev Namespace 管理およびアプリ ConfigMap 管理 (書込は M2 VAP で Dev / velaux-store および許可済みの vela-system ConfigMap に限定)
+  # Dev Namespace 管理およびアプリ ConfigMap 管理 (書込・削除は M2 VAP + Kyverno で非昇格 Dev Namespace / velaux-store および許可済みの vela-system ConfigMap に限定)
   - apiGroups:
       - ""
     resources:
@@ -260,6 +260,7 @@ rules:
       - create
       - update
       - patch
+      - delete
   - apiGroups:
       - ""
     resources:

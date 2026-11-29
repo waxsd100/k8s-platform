@@ -374,8 +374,39 @@ spec:
         variables.isAllowedVelauxConfigurationConfigMap ||
         variables.isAllowedVelaAddonRegistryConfigMap ||
         variables.isAllowedVelauxStoreConfigMap
+    # Dev Namespace の削除条件（非保護名・サブリソース無し・oldObject に usage.oam.dev/runtime=target あり・
+    # Config Sync 管理外・本番昇格 wax100.io/promote=true 対象外のみ許可）
+    - name: isAllowedDevNamespaceDelete
+      expression: >-
+        request.resource.group == '' &&
+        request.resource.resource == 'namespaces' &&
+        variables.reqSubResource == '' &&
+        request.operation == 'DELETE' &&
+        variables.targetNs != '' &&
+        !variables.isProtectedNamespaceName &&
+        oldObject != null &&
+        type(oldObject) == type({}) &&
+        has(oldObject.metadata) &&
+        type(oldObject.metadata) == type({}) &&
+        variables.oldObjName != '' &&
+        (variables.reqName == '' || variables.reqName == variables.oldObjName) &&
+        has(oldObject.metadata.labels) &&
+        type(oldObject.metadata.labels) == type({}) &&
+        'usage.oam.dev/runtime' in oldObject.metadata.labels &&
+        type(oldObject.metadata.labels['usage.oam.dev/runtime']) == string &&
+        oldObject.metadata.labels['usage.oam.dev/runtime'] == 'target' &&
+        !(
+          'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+          type(oldObject.metadata.labels['app.kubernetes.io/managed-by']) == string &&
+          oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'configmanagement.gke.io'
+        ) &&
+        !(
+          'wax100.io/promote' in oldObject.metadata.labels &&
+          type(oldObject.metadata.labels['wax100.io/promote']) == string &&
+          oldObject.metadata.labels['wax100.io/promote'] == 'true'
+        )
   validations:
-    # 1. 保護対象 Namespace（システム・基盤・prod / prod-*・Config Sync 管理下）への書込・接続を拒否し、
+    # 1. 保護対象 Namespace（システム・プラットフォーム・prod / prod-*・Config Sync 管理下）への書込・接続を拒否し、
     #    起動・データストア運用の 6 例外以外の Namespace 内操作は Dev (usage.oam.dev/runtime=target) のみに限定する
     - expression: >-
         variables.isAllowedVelaSystemOrStoreOp ||
@@ -408,19 +439,20 @@ spec:
         ConfigMap/velaux-configuration・ConfigMap/vela-addon-registry、velaux-store の ConfigMap のみです）。
 
     # 2. 全 CONNECT 操作を無条件拒否し、クラスタ全体リソースを許可リスト方式で縛る
-    #    （Namespace は CREATE / UPDATE のみ許可し DELETE やサブリソースは拒否、
+    #    （Namespace は CREATE / UPDATE および非保護・非昇格 Dev Namespace の DELETE のみ許可、
     #     レビュー API は velaux-minimal 最小権限に合わせて自己確認系のみ許可）
     - expression: >-
         request.operation != 'CONNECT' &&
         (
           (variables.reqNs != '' && !(request.resource.group == '' && request.resource.resource == 'namespaces')) ||
           (request.resource.group == '' && request.resource.resource == 'namespaces' && variables.reqSubResource == '' && request.operation in ['CREATE', 'UPDATE']) ||
+          variables.isAllowedDevNamespaceDelete ||
           (request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'authorization.k8s.io' && request.resource.resource in ['selfsubjectaccessreviews', 'selfsubjectrulesreviews']) ||
           (request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'authentication.k8s.io' && request.resource.resource == 'selfsubjectreviews')
         )
       message: >-
-        VelaUX の ServiceAccount から CONNECT 操作やクラスタ全体リソース
-        （ClusterRole・ClusterRoleBinding・Webhook・VAP・ClusterPolicy・CRD・Node・PV・StorageClass・ResourceTracker・Namespace DELETE 等）を
+        VelaUX の ServiceAccount から CONNECT 操作や許可外のクラスタ全体リソース
+        （ClusterRole・ClusterRoleBinding・Webhook・VAP・ClusterPolicy・CRD・Node・PV・StorageClass・ResourceTracker・保護または昇格済み Namespace DELETE 等）を
         実行することはできません。
 
     # 3. 特権 26 API グループ・NetworkPolicy・KubeVela Definition / Revision 群・
