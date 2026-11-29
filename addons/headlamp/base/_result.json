@@ -33,7 +33,7 @@
     "apiVersion": "rbac.authorization.k8s.io/v1",
     "kind": "ClusterRole",
     "metadata": {
-      "name": "headlamp-user-cluster-read"
+      "name": "headlamp-user-admin"
     },
     "rules": [
       {
@@ -41,63 +41,152 @@
           ""
         ],
         "resources": [
+          "namespaces",
+          "namespaces/status",
+          "namespaces/finalize",
+          "pods",
+          "pods/log",
+          "pods/status",
+          "pods/exec",
+          "pods/attach",
+          "pods/portforward",
+          "pods/ephemeralcontainers",
+          "pods/eviction",
+          "pods/binding",
+          "services",
+          "services/status",
+          "services/proxy",
+          "endpoints",
+          "configmaps",
+          "secrets",
+          "serviceaccounts",
+          "persistentvolumeclaims",
+          "persistentvolumeclaims/status",
+          "persistentvolumes",
+          "persistentvolumes/status",
+          "resourcequotas",
+          "resourcequotas/status",
+          "limitranges",
+          "events",
+          "replicationcontrollers",
+          "replicationcontrollers/scale",
+          "replicationcontrollers/status",
+          "podtemplates",
+          "bindings"
+        ],
+        "verbs": [
+          "*"
+        ]
+      },
+      {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
           "nodes",
-          "persistentvolumes"
+          "nodes/status",
+          "nodes/proxy"
         ],
         "verbs": [
           "get",
           "list",
-          "watch"
+          "watch",
+          "update",
+          "patch"
         ]
       },
       {
         "apiGroups": [
-          "storage.k8s.io"
+          "apps",
+          "batch",
+          "autoscaling",
+          "autoscaling.k8s.io",
+          "networking.k8s.io",
+          "discovery.k8s.io",
+          "storage.k8s.io",
+          "policy",
+          "coordination.k8s.io",
+          "events.k8s.io",
+          "scheduling.k8s.io",
+          "node.k8s.io",
+          "extensions"
         ],
         "resources": [
-          "storageclasses",
-          "csidrivers",
-          "csinodes",
-          "volumeattachments"
+          "*"
+        ],
+        "verbs": [
+          "*"
+        ]
+      },
+      {
+        "apiGroups": [
+          "core.oam.dev",
+          "config.oam.dev",
+          "cue.oam.dev",
+          "prism.oam.dev",
+          "terraform.core.oam.dev",
+          "external-secrets.io",
+          "generators.external-secrets.io",
+          "configsync.gke.io",
+          "configmanagement.gke.io",
+          "kpt.dev",
+          "gateway.networking.k8s.io",
+          "gateway.networking.x-k8s.io",
+          "leaderworkerset.x-k8s.io"
+        ],
+        "resources": [
+          "*"
+        ],
+        "verbs": [
+          "*"
+        ]
+      },
+      {
+        "apiGroups": [
+          "metrics.k8s.io"
+        ],
+        "resources": [
+          "nodes",
+          "pods"
         ],
         "verbs": [
           "get",
-          "list",
-          "watch"
+          "list"
         ]
       },
       {
         "apiGroups": [
-          "networking.k8s.io"
+          "authorization.k8s.io"
         ],
         "resources": [
-          "ingressclasses"
+          "selfsubjectaccessreviews",
+          "selfsubjectrulesreviews",
+          "subjectaccessreviews"
         ],
         "verbs": [
-          "get",
-          "list",
-          "watch"
+          "create"
         ]
       },
       {
         "apiGroups": [
-          "scheduling.k8s.io"
+          "authentication.k8s.io"
         ],
         "resources": [
-          "priorityclasses"
+          "selfsubjectreviews"
         ],
         "verbs": [
-          "get",
-          "list",
-          "watch"
+          "create"
         ]
       },
       {
         "apiGroups": [
-          "node.k8s.io"
+          "rbac.authorization.k8s.io"
         ],
         "resources": [
-          "runtimeclasses"
+          "roles",
+          "rolebindings",
+          "clusterroles",
+          "clusterrolebindings"
         ],
         "verbs": [
           "get",
@@ -124,7 +213,9 @@
         ],
         "resources": [
           "mutatingwebhookconfigurations",
-          "validatingwebhookconfigurations"
+          "validatingwebhookconfigurations",
+          "validatingadmissionpolicies",
+          "validatingadmissionpolicybindings"
         ],
         "verbs": [
           "get",
@@ -134,25 +225,10 @@
       },
       {
         "apiGroups": [
-          "rbac.authorization.k8s.io"
-        ],
-        "resources": [
-          "roles",
-          "rolebindings",
-          "clusterroles",
-          "clusterrolebindings"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "gateway.networking.k8s.io",
-          "gateway.networking.x-k8s.io",
-          "leaderworkerset.x-k8s.io"
+          "kyverno.io",
+          "policies.kyverno.io",
+          "wgpolicyk8s.io",
+          "reports.kyverno.io"
         ],
         "resources": [
           "*"
@@ -162,343 +238,6 @@
           "list",
           "watch"
         ]
-      },
-      {
-        "apiGroups": [
-          "metrics.k8s.io"
-        ],
-        "resources": [
-          "nodes",
-          "pods"
-        ],
-        "verbs": [
-          "get",
-          "list"
-        ]
-      }
-    ]
-  },
-  {
-    "apiVersion": "rbac.authorization.k8s.io/v1",
-    "kind": "ClusterRole",
-    "metadata": {
-      "name": "headlamp-user-prod-ops"
-    },
-    "rules": [
-      {
-        "apiGroups": [
-          ""
-        ],
-        "resources": [
-          "pods"
-        ],
-        "verbs": [
-          "delete"
-        ]
-      },
-      {
-        "apiGroups": [
-          ""
-        ],
-        "resources": [
-          "configmaps"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "external-secrets.io"
-        ],
-        "resources": [
-          "externalsecrets"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      }
-    ]
-  },
-  {
-    "apiVersion": "rbac.authorization.k8s.io/v1",
-    "kind": "ClusterRole",
-    "metadata": {
-      "name": "headlamp-user-view"
-    },
-    "rules": [
-      {
-        "apiGroups": [
-          ""
-        ],
-        "resources": [
-          "bindings",
-          "endpoints",
-          "events",
-          "limitranges",
-          "namespaces",
-          "namespaces/status",
-          "persistentvolumeclaims",
-          "persistentvolumeclaims/status",
-          "pods",
-          "pods/log",
-          "pods/status",
-          "replicationcontrollers",
-          "replicationcontrollers/scale",
-          "replicationcontrollers/status",
-          "resourcequotas",
-          "resourcequotas/status",
-          "serviceaccounts",
-          "services",
-          "services/status"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "apps"
-        ],
-        "resources": [
-          "controllerrevisions",
-          "daemonsets",
-          "daemonsets/status",
-          "deployments",
-          "deployments/scale",
-          "deployments/status",
-          "replicasets",
-          "replicasets/scale",
-          "replicasets/status",
-          "statefulsets",
-          "statefulsets/scale",
-          "statefulsets/status"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "autoscaling"
-        ],
-        "resources": [
-          "horizontalpodautoscalers",
-          "horizontalpodautoscalers/status"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "batch"
-        ],
-        "resources": [
-          "cronjobs",
-          "cronjobs/status",
-          "jobs",
-          "jobs/status"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "coordination.k8s.io"
-        ],
-        "resources": [
-          "leases"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "discovery.k8s.io"
-        ],
-        "resources": [
-          "endpointslices"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "events.k8s.io"
-        ],
-        "resources": [
-          "events"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "extensions"
-        ],
-        "resources": [
-          "daemonsets",
-          "daemonsets/status",
-          "deployments",
-          "deployments/scale",
-          "deployments/status",
-          "ingresses",
-          "ingresses/status",
-          "networkpolicies",
-          "replicasets",
-          "replicasets/scale",
-          "replicasets/status",
-          "replicationcontrollers/scale"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "networking.k8s.io"
-        ],
-        "resources": [
-          "ingresses",
-          "ingresses/status",
-          "networkpolicies"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "policy"
-        ],
-        "resources": [
-          "poddisruptionbudgets",
-          "poddisruptionbudgets/status"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "core.oam.dev"
-        ],
-        "resources": [
-          "applications",
-          "applications/status",
-          "applicationrevisions",
-          "resourcetrackers",
-          "componentdefinitions",
-          "traitdefinitions",
-          "policydefinitions",
-          "workflowstepdefinitions",
-          "workloaddefinitions",
-          "definitionrevisions",
-          "policies",
-          "workflows"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "kyverno.io"
-        ],
-        "resources": [
-          "cleanuppolicies",
-          "clustercleanuppolicies",
-          "policies",
-          "clusterpolicies",
-          "updaterequests"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "policies.kyverno.io"
-        ],
-        "resources": [
-          "deletingpolicies",
-          "generatingpolicies",
-          "imagevalidatingpolicies",
-          "mutatingpolicies",
-          "namespaceddeletingpolicies",
-          "namespacedgeneratingpolicies",
-          "namespacedimagevalidatingpolicies",
-          "namespacedmutatingpolicies",
-          "namespacedvalidatingpolicies",
-          "policyexceptions",
-          "validatingpolicies"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "wgpolicyk8s.io"
-        ],
-        "resources": [
-          "policyreports",
-          "clusterpolicyreports"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
-      },
-      {
-        "apiGroups": [
-          "reports.kyverno.io"
-        ],
-        "resources": [
-          "ephemeralreports",
-          "clusterephemeralreports"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch"
-        ]
       }
     ]
   },
@@ -506,31 +245,12 @@
     "apiVersion": "rbac.authorization.k8s.io/v1",
     "kind": "ClusterRoleBinding",
     "metadata": {
-      "name": "headlamp-user-cluster-read"
+      "name": "headlamp-user-admin"
     },
     "roleRef": {
       "apiGroup": "rbac.authorization.k8s.io",
       "kind": "ClusterRole",
-      "name": "headlamp-user-cluster-read"
-    },
-    "subjects": [
-      {
-        "kind": "ServiceAccount",
-        "name": "headlamp-user",
-        "namespace": "headlamp"
-      }
-    ]
-  },
-  {
-    "apiVersion": "rbac.authorization.k8s.io/v1",
-    "kind": "ClusterRoleBinding",
-    "metadata": {
-      "name": "headlamp-user-view"
-    },
-    "roleRef": {
-      "apiGroup": "rbac.authorization.k8s.io",
-      "kind": "ClusterRole",
-      "name": "headlamp-user-view"
+      "name": "headlamp-user-admin"
     },
     "subjects": [
       {

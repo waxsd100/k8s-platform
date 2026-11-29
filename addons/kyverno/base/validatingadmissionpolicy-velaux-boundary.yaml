@@ -678,7 +678,7 @@ spec:
     #      kubevela:writer:binding (-> ClusterRole/kubevela:writer) または
     #      kubevela:writer:application:binding (-> ClusterRole/kubevela:writer:application) のみ許可
     #    - subjects は非空かつ全要素が Group (rbac.authorization.k8s.io, kubevela:project:<非空>) に限定
-    #    - DELETE も上記 2 件のみ許可し、Kyverno 生成の wax100-dev-edit / headlamp-user-dev-edit 削除を防止
+    #    - DELETE も上記 2 件のみ許可し、Kyverno 生成の wax100-dev-edit / velaux-dev-secrets 削除を防止
     - expression: >-
         request.resource.group != 'rbac.authorization.k8s.io' ||
         (

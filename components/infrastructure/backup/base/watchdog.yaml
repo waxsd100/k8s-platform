@@ -12,16 +12,10 @@
 #       restic の鍵は持たず、rest-server にもつながない。Pod のラベルは app: backup-watchdog で、
 #       networkpolicy.yaml の rest-server-ingress（app: db-backup など）にも backrest-ingress（app: cloudflared）にも入らない。
 #
-# Headlamp からは操作できない（Spawn Job も Suspend も通らない）:
-#   - Suspend（CronJob の更新）: headlamp-backup-ops（headlamp.yaml）の RBAC は cronjobs の patch / update を
-#     resourceNames: [db-backup, manifest-backup, pvc-backup, restic-maintenance] に限っている。
-#     backup-watchdog はその中に無いので、RBAC で拒否される。
-#   - Spawn Job（Job の作成）: jobs の create は infra で許されているが、Kyverno の headlamp-backup-ops
-#     （spawn-from-backup-cronjob-only）が、持ち主の CronJob 名が 4 つのどれかであることを求める。
-#     持ち主を backup-watchdog にすると名前が一致せず拒否される。持ち主に付ける cronjobs/finalizers の
-#     update も resourceNames に無いので、RBAC でも止まる。
-#   - Headlamp のどのロールも infra の CronJob を作れない・消せない（view と headlamp-user-cluster-read は読むだけ。
-#     headlamp-edit は dev（usage.oam.dev/runtime=target）と prod-* の Namespace にしか RoleBinding を作らない）。
+# Headlamp からは操作できない（Spawn Job も Suspend も削除も通らない）:
+#   - API サーバー組み込み VAP（headlamp-backup-boundary）が、CronJob/backup-watchdog の
+#     CREATE / UPDATE（spec.suspend を含む）/ DELETE、および backup-watchdog を持ち主とする
+#     Job の作成（Spawn Job）・Pod への exec / attach を無条件に拒否する。
 # =============================================================================
 apiVersion: v1
 kind: ServiceAccount

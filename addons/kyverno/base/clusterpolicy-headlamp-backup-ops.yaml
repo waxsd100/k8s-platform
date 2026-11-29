@@ -1,36 +1,33 @@
 # =============================================================================
-# Headlamp からバックアップの CronJob を「今すぐ実行」「一時停止・再開」だけできるようにする
+# Headlamp 管理者用 SA（headlamp/headlamp-user）による infra バックアップ操作の整合性検証
 #
-# Headlamp のログイン用 SA（headlamp/headlamp-user）には、infra で Job の create と
-# バックアップの CronJob の patch を渡している（components/infrastructure/backup/base/headlamp.yaml）。
-# ただし infra には cloudflared のトークンや、DB への exec・スナップショットの権限を持つ
-# ServiceAccount があるので、Job を自由に作れると、それらを使う Pod を作れてしまう。
-# CronJob を自由に書き換えられても同じ。そこで Admission で次以外を拒否する。
-#   - Job の作成: バックアップの CronJob を持ち主（ownerReferences）にし、Pod の中身が
-#     その CronJob の jobTemplate と完全に同じもの（Headlamp の「Spawn Job」がそうする）
-#   - CronJob の更新: spec.suspend だけの変更（Headlamp の「Suspend / Resume」）
+# 背景:
+#   headlamp/headlamp-user には ClusterRole/headlamp-user-admin によりクラスタ全体の管理者権限を渡している。
+#   基本的なバックアップ改ざん防止（rest-server / backup-watchdog 保護・専用 SA 借用禁止・gcsfuse 直マウント禁止）は
+#   API サーバー組み込み VAP（validatingadmissionpolicy-headlamp-backup-boundary.yaml）で強制し、
+#   実リソースへの apiCall 照合が必要な検証（バックアップ 4 CronJob からの「Spawn Job」時のテンプレート完全一致検査、
+#   および Pod の実 serviceAccountName に基づくバックアップ Pod への exec / attach 拒否）を本 Kyverno ポリシーで行う。
+#   なお vela-promote・backrest・cloudflared・ingress-nginx 等の非バックアップ運用操作は妨げない。
 # =============================================================================
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: headlamp-backup-ops
   annotations:
-    policies.kyverno.io/title: Limit Headlamp to running and suspending backup CronJobs
+    policies.kyverno.io/title: Protect backup jobs and pods from tampering via Headlamp
     policies.kyverno.io/category: Multi-Tenancy
     policies.kyverno.io/description: >-
-      headlamp/headlamp-user が infra で作る Job をバックアップの CronJob の複製に、
-      CronJob の更新を spec.suspend だけに限る。
+      headlamp/headlamp-user がバックアップ 4 CronJob から Spawn Job する際のテンプレート完全一致と、
+      バックアップ専用 SA で動く Pod への exec / attach 禁止を検証する（vela-promote 等の操作は許可）。
 spec:
   background: false
-  # Fail の Webhook が他の操作を巻き込まないよう、API サーバー側で絞る
-  # （clusterpolicy-db-backup-exec.yaml と同じ）
   webhookConfiguration:
     failurePolicy: Fail
     matchConditions:
-      - name: only-headlamp-user
-        expression: "request.userInfo.username == 'system:serviceaccount:headlamp:headlamp-user'"
+      - name: only-headlamp-user-in-infra
+        expression: "request.userInfo.username == 'system:serviceaccount:headlamp:headlamp-user' && request.namespace == 'infra'"
   rules:
-    - name: spawn-from-backup-cronjob-only
+    - name: verify-backup-cronjob-spawn-template
       match:
         any:
           - resources:
@@ -44,44 +41,39 @@ spec:
         - name: owner
           variable:
             jmesPath: "request.object.metadata.ownerReferences[?kind=='CronJob'] | [0] || `{}`"
-        # 持ち主の CronJob。無ければ空（下の条件で拒否される）
+        - name: isBackupCronJobOwner
+          variable:
+            jmesPath: 'contains(`["db-backup", "manifest-backup", "pvc-backup", "restic-maintenance"]`, owner.name || '''')'
         - name: cronjob
           apiCall:
-            urlPath: "/apis/batch/v1/namespaces/infra/cronjobs/{{ owner.name || 'none' }}"
+            urlPath: "/apis/batch/v1/namespaces/infra/cronjobs/{{ (isBackupCronJobOwner && owner.name) || 'db-backup' }}"
             jmesPath: "@"
             default: {}
+      preconditions:
+        all:
+          - key: "{{ isBackupCronJobOwner }}"
+            operator: Equals
+            value: true
       validate:
         failureAction: Enforce
         message: >-
-          Headlamp から infra に作れる Job は、バックアップの CronJob（db-backup /
-          manifest-backup / pvc-backup / restic-maintenance）の「Spawn Job」だけです。
+          バックアップの CronJob（db-backup / manifest-backup / pvc-backup / restic-maintenance）を
+          持ち主とする Job は、CronJob の jobTemplate と同一の「Spawn Job」のみ作成できます。
         deny:
           conditions:
             any:
-              - key: "{{ owner.name || '' }}"
-                operator: AnyNotIn
-                value:
-                  - db-backup
-                  - manifest-backup
-                  - pvc-backup
-                  - restic-maintenance
               - key: "{{ owner.uid || 'none' }}"
                 operator: NotEquals
                 value: "{{ cronjob.metadata.uid || '' }}"
               - key: "{{ to_string(request.object.spec.template.spec) }}"
                 operator: NotEquals
                 value: "{{ to_string(cronjob.spec.jobTemplate.spec.template.spec || `{}`) }}"
-              # Pod のラベル・アノテーションも CronJob と同じにする（NetworkPolicy はラベルで、
-              # GKE GCS FUSE 等の機能はアノテーションで制御される）。
-              # Job コントローラが付ける 4 つのラベルは正規化して比べる
               - key: '{{ merge(request.object.spec.template.metadata.labels || `{}`, `{"controller-uid": "_", "batch.kubernetes.io/controller-uid": "_", "job-name": "_", "batch.kubernetes.io/job-name": "_"}`) != merge(cronjob.spec.jobTemplate.spec.template.metadata.labels || `{}`, `{"controller-uid": "_", "batch.kubernetes.io/controller-uid": "_", "job-name": "_", "batch.kubernetes.io/job-name": "_"}`) }}'
                 operator: Equals
                 value: true
               - key: "{{ (request.object.spec.template.metadata.annotations || `{}`) != (cronjob.spec.jobTemplate.spec.template.metadata.annotations || `{}`) }}"
                 operator: Equals
                 value: true
-              # 並列数・完了数・リトライ回数・期限・保持期間も CronJob の jobTemplate と一致させる
-              # （parallelism / completions の水増しによる DoS や期限解除を防ぐ）
               - key: "{{ (request.object.spec.parallelism != `null` && to_string(request.object.spec.parallelism)) || '1' }}"
                 operator: NotEquals
                 value: "{{ (cronjob.spec.jobTemplate.spec.parallelism != `null` && to_string(cronjob.spec.jobTemplate.spec.parallelism)) || '1' }}"
@@ -97,11 +89,11 @@ spec:
               - key: "{{ to_string(request.object.spec.ttlSecondsAfterFinished) }}"
                 operator: NotEquals
                 value: "{{ to_string(cronjob.spec.jobTemplate.spec.ttlSecondsAfterFinished) }}"
-              # 既存の Pod を取り込ませない
               - key: "{{ to_string(request.object.spec.manualSelector || `false`) }}"
                 operator: NotEquals
                 value: "false"
-    - name: suspend-only
+
+    - name: suspend-only-on-backup-cronjobs
       match:
         any:
           - resources:
@@ -109,12 +101,17 @@ spec:
                 - CronJob
               namespaces:
                 - infra
+              names:
+                - db-backup
+                - manifest-backup
+                - pvc-backup
+                - restic-maintenance
               operations:
                 - UPDATE
       validate:
         failureAction: Enforce
         message: >-
-          Headlamp から変えられるのは、バックアップの CronJob の一時停止・再開（spec.suspend）だけです。
+          バックアップ 4 CronJob で Headlamp から変えられるのは一時停止・再開（spec.suspend）だけです。
           スケジュールや中身・メタデータ（labels / annotations / ownerReferences / finalizers）は Git で変えてください。
         deny:
           conditions:
@@ -128,10 +125,45 @@ spec:
               - key: "{{ to_string(request.object.metadata.annotations || `{}`) }}"
                 operator: NotEquals
                 value: "{{ to_string(request.oldObject.metadata.annotations || `{}`) }}"
-              # ownerReferences の偽装による Kubernetes GC 削除や finalizers 改ざんを防止
               - key: "{{ (request.object.metadata.ownerReferences || `[]`) != (request.oldObject.metadata.ownerReferences || `[]`) }}"
                 operator: Equals
                 value: true
               - key: "{{ (request.object.metadata.finalizers || `[]`) != (request.oldObject.metadata.finalizers || `[]`) }}"
                 operator: Equals
                 value: true
+
+    - name: deny-exec-or-attach-to-backup-pods
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod/exec
+                - Pod/attach
+              namespaces:
+                - infra
+              operations:
+                - CONNECT
+      context:
+        - name: podServiceAccount
+          apiCall:
+            urlPath: "/api/v1/namespaces/infra/pods/{{request.name}}"
+            jmesPath: "spec.serviceAccountName || ''"
+            default: ""
+      validate:
+        failureAction: Enforce
+        message: >-
+          バックアップ専用 ServiceAccount で動作する Pod（rest-server / restic-maintenance / db-backup /
+          manifest-backup / pvc-backup / backup-watchdog）へ Headlamp から exec / attach することはできません。
+        deny:
+          conditions:
+            any:
+              - key: "{{ podServiceAccount }}"
+                operator: AnyIn
+                value:
+                  - restic-rest-server
+                  - restic-maintenance
+                  - db-backup
+                  - manifest-backup
+                  - pvc-backup
+                  - pvc-backup-mover
+                  - backup-watchdog

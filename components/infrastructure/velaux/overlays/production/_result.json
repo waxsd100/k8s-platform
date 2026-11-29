@@ -1266,7 +1266,7 @@
               "command": [
                 "/app/velaux/server"
               ],
-              "image": "ghcr.io/waxsd100/velaux:main-ja@sha256:01c2189e1cbc6bd12362f1850f8f28da55e6521993617418e84f25e973365619",
+              "image": "ghcr.io/waxsd100/velaux:main-ja@sha256:13d105c0b4191d628d93cdab5e32ea7ca7ef592694632f72e9b992d87e73fba8",
               "livenessProbe": {
                 "httpGet": {
                   "path": "/",

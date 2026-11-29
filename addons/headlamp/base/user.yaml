@@ -1,7 +1,7 @@
 # ログイン用の ServiceAccount。Headlamp Pod 自身の SA（headlamp）には権限を付けない。
-# クラスタ全体は headlamp-user-view（configmaps を除外して velaux-store を隔離）と
-# headlamp-user-cluster-read（どちらも Secret は見えない）。アプリ Namespace の edit / prod-ops
-# （prod-* での ConfigMap 閲覧を含む）は Kyverno（clusterpolicy-headlamp-edit.yaml）が RoleBinding を配る。
+# Cloudflare Access（platform_admin_emails）を通過した管理者が期限付きトークンでログインするため、
+# headlamp-user-admin でクラスタ全体の操作（Namespace 削除・Secret 閲覧編集・exec・本番/基盤ワークロード操作）を許可し、
+# バックアップ基盤の改ざん防止と自己権限昇格・Admission 無効化防止のみ RBAC + VAP + Kyverno で保護する。
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -11,66 +11,11 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: headlamp-user-view
+  name: headlamp-user-admin
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: headlamp-user-view
-subjects:
-  - kind: ServiceAccount
-    name: headlamp-user
-    namespace: headlamp
----
-# view に含まれないクラスタ全体の読み取り。Headlamp の一覧画面が使う。
-# Secret を含むワイルドカードは使わず、読むものを列挙する。
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: headlamp-user-cluster-read
-rules:
-  - apiGroups: [""]
-    resources: ["nodes", "persistentvolumes"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["storage.k8s.io"]
-    resources: ["storageclasses", "csidrivers", "csinodes", "volumeattachments"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["ingressclasses"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["scheduling.k8s.io"]
-    resources: ["priorityclasses"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["node.k8s.io"]
-    resources: ["runtimeclasses"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apiextensions.k8s.io"]
-    resources: ["customresourcedefinitions"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["admissionregistration.k8s.io"]
-    resources:
-      ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups:
-      - gateway.networking.k8s.io
-      - gateway.networking.x-k8s.io
-      - leaderworkerset.x-k8s.io
-    resources: ["*"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["metrics.k8s.io"]
-    resources: ["nodes", "pods"]
-    verbs: ["get", "list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: headlamp-user-cluster-read
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: headlamp-user-cluster-read
+  name: headlamp-user-admin
 subjects:
   - kind: ServiceAccount
     name: headlamp-user

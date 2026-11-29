@@ -1,169 +1,135 @@
-# 本番（prod-*）の Namespace で headlamp-user に渡す最小限の操作・確認権限。
+# =============================================================================
+# Headlamp（dashboard.wax100.io）のログイン用 SA（headlamp-user）向け管理者 ClusterRole
 #
-# 本番は Git（components/apps/）が真実の源であり、本番の Secret の閲覧や ExternalSecret の
-# 作成・書き換え、コンテナへの exec / attach / ephemeralcontainers、Deployment の書き換えは
-# いずれも本番シークレットの漏洩や Config Sync との衝突につながるため渡さない。
-# 渡すのは、詰まった Pod の再起動（pods の delete。Deployment 等が Git の定義どおりに作り直す）、
-# 本番 Namespace 内の ConfigMap 閲覧（velaux-store 隔離のためクラスタ全体の view から切り離した分の補完）、
-# および ExternalSecret の同期状態の確認（get / list / watch。値は含まれない）だけに限る。
+# 背景:
+#   dashboard.wax100.io は Cloudflare Access（platform_admin_emails）と cloudflared の AUD 検証、
+#   および期限付き ServiceAccount トークンで保護された管理者専用ダッシュボードである。
+#   そのため Namespace 作成/削除・全 Namespace の Secret/ConfigMap 閲覧編集・Pod exec/portforward・
+#   Dev/本番/基盤ワークロードの再起動/スケール/編集・KubeVela/ESO/Config Sync リソース操作・
+#   Node の cordon/drain 等をクラスタ全体で許可する。
+#
+#   一方で、トークン漏洩時や誤操作によるランサムウェア被害・境界無力化を防ぐため:
+#     1. RBAC 変更（ClusterRole / RoleBinding 等）、Admission 設定（VAP / Webhook / Kyverno Policy /
+#        PolicyException）、CRD 本体変更は読取専用（get / list / watch）とし、serviceaccounts/token 発行は付与しない
+#     2. バックアップ基盤（infra の rest-server・restic-maintenance・backup-watchdog 等）の改ざん防止と
+#        共通ワークロード安全境界は VAP（headlamp-backup-boundary / app-storage-network-boundary 等）と
+#        Kyverno（headlamp-backup-ops）で強制する
+#   NOTE: aggregationRule は付けない。
+# =============================================================================
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: headlamp-user-prod-ops
+  name: headlamp-user-admin
 rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["delete"]
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["external-secrets.io"]
-    resources: ["externalsecrets"]
-    verbs: ["get", "list", "watch"]
----
-# Headlamp ログイン用 SA（headlamp-user）向けのクラスタ全体閲覧 ClusterRole。
-# velaux-store の ConfigMap（VelaUX の JWT 署名鍵・bcrypt ハッシュ格納先）を隔離するため、
-# 標準の ClusterRole/view の代わりに configmaps を除外した本ロールをバインドする。
-# NOTE: aggregationRule は付けない（aggregate-to-view 経由で全 Namespace の configmaps 読取が
-#       再注入されるのを防ぐため）。
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: headlamp-user-view
-rules:
+  # コアリソース全般（serviceaccounts/token は含めず、任意の特権 SA トークン発行による境界迂回を防ぐ）
   - apiGroups: [""]
     resources:
-      - bindings
-      - endpoints
-      - events
-      - limitranges
       - namespaces
       - namespaces/status
-      - persistentvolumeclaims
-      - persistentvolumeclaims/status
+      - namespaces/finalize
       - pods
       - pods/log
       - pods/status
+      - pods/exec
+      - pods/attach
+      - pods/portforward
+      - pods/ephemeralcontainers
+      - pods/eviction
+      - pods/binding
+      - services
+      - services/status
+      - services/proxy
+      - endpoints
+      - configmaps
+      - secrets
+      - serviceaccounts
+      - persistentvolumeclaims
+      - persistentvolumeclaims/status
+      - persistentvolumes
+      - persistentvolumes/status
+      - resourcequotas
+      - resourcequotas/status
+      - limitranges
+      - events
       - replicationcontrollers
       - replicationcontrollers/scale
       - replicationcontrollers/status
-      - resourcequotas
-      - resourcequotas/status
-      - serviceaccounts
-      - services
-      - services/status
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
+      - podtemplates
+      - bindings
+    verbs: ["*"]
+  # Node 確認・cordon / uncordon / taint 操作（Node 削除自体は GKE ノードプール管理に委ねる）
+  - apiGroups: [""]
     resources:
-      - controllerrevisions
-      - daemonsets
-      - daemonsets/status
-      - deployments
-      - deployments/scale
-      - deployments/status
-      - replicasets
-      - replicasets/scale
-      - replicasets/status
-      - statefulsets
-      - statefulsets/scale
-      - statefulsets/status
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["autoscaling"]
+      - nodes
+      - nodes/status
+      - nodes/proxy
+    verbs: ["get", "list", "watch", "update", "patch"]
+  # ワークロード・ネットワーク・ストレージ・オートスケール・ポリシー全般
+  - apiGroups:
+      - apps
+      - batch
+      - autoscaling
+      - autoscaling.k8s.io
+      - networking.k8s.io
+      - discovery.k8s.io
+      - storage.k8s.io
+      - policy
+      - coordination.k8s.io
+      - events.k8s.io
+      - scheduling.k8s.io
+      - node.k8s.io
+      - extensions
+    resources: ["*"]
+    verbs: ["*"]
+  # KubeVela / OAM / External Secrets / Config Sync / Gateway API リソース全般
+  - apiGroups:
+      - core.oam.dev
+      - config.oam.dev
+      - cue.oam.dev
+      - prism.oam.dev
+      - terraform.core.oam.dev
+      - external-secrets.io
+      - generators.external-secrets.io
+      - configsync.gke.io
+      - configmanagement.gke.io
+      - kpt.dev
+      - gateway.networking.k8s.io
+      - gateway.networking.x-k8s.io
+      - leaderworkerset.x-k8s.io
+    resources: ["*"]
+    verbs: ["*"]
+  # メトリクス・Headlamp UI の権限判定レビュー API
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["authorization.k8s.io"]
     resources:
-      - horizontalpodautoscalers
-      - horizontalpodautoscalers/status
+      - selfsubjectaccessreviews
+      - selfsubjectrulesreviews
+      - subjectaccessreviews
+    verbs: ["create"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["selfsubjectreviews"]
+    verbs: ["create"]
+  # RBAC・CRD・Admission（VAP / Webhook / Kyverno Policy・Report）はクラスタ全体で閲覧専用とし、
+  # Headlamp からの自己権限昇格やバックアップ保護ポリシー削除を防ぐ
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["batch"]
-    resources:
-      - cronjobs
-      - cronjobs/status
-      - jobs
-      - jobs/status
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["coordination.k8s.io"]
+  - apiGroups: ["admissionregistration.k8s.io"]
     resources:
-      - leases
+      - mutatingwebhookconfigurations
+      - validatingwebhookconfigurations
+      - validatingadmissionpolicies
+      - validatingadmissionpolicybindings
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["discovery.k8s.io"]
-    resources:
-      - endpointslices
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["events.k8s.io"]
-    resources:
-      - events
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["extensions"]
-    resources:
-      - daemonsets
-      - daemonsets/status
-      - deployments
-      - deployments/scale
-      - deployments/status
-      - ingresses
-      - ingresses/status
-      - networkpolicies
-      - replicasets
-      - replicasets/scale
-      - replicasets/status
-      - replicationcontrollers/scale
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["networking.k8s.io"]
-    resources:
-      - ingresses
-      - ingresses/status
-      - networkpolicies
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["policy"]
-    resources:
-      - poddisruptionbudgets
-      - poddisruptionbudgets/status
-    verbs: ["get", "list", "watch"]
-  # KubeVela OAM リソース（Dev / Prod の状態・定義の読取専用可視化）
-  - apiGroups: ["core.oam.dev"]
-    resources:
-      - applications
-      - applications/status
-      - applicationrevisions
-      - resourcetrackers
-      - componentdefinitions
-      - traitdefinitions
-      - policydefinitions
-      - workflowstepdefinitions
-      - workloaddefinitions
-      - definitionrevisions
-      - policies
-      - workflows
-    verbs: ["get", "list", "watch"]
-  # Kyverno ポリシー・レポート（従来の view 集約 kyverno:rbac:view:* 相当を明示維持）
-  - apiGroups: ["kyverno.io"]
-    resources:
-      - cleanuppolicies
-      - clustercleanuppolicies
-      - policies
-      - clusterpolicies
-      - updaterequests
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["policies.kyverno.io"]
-    resources:
-      - deletingpolicies
-      - generatingpolicies
-      - imagevalidatingpolicies
-      - mutatingpolicies
-      - namespaceddeletingpolicies
-      - namespacedgeneratingpolicies
-      - namespacedimagevalidatingpolicies
-      - namespacedmutatingpolicies
-      - namespacedvalidatingpolicies
-      - policyexceptions
-      - validatingpolicies
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["wgpolicyk8s.io"]
-    resources:
-      - policyreports
-      - clusterpolicyreports
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["reports.kyverno.io"]
-    resources:
-      - ephemeralreports
-      - clusterephemeralreports
+  - apiGroups:
+      - kyverno.io
+      - policies.kyverno.io
+      - wgpolicyk8s.io
+      - reports.kyverno.io
+    resources: ["*"]
     verbs: ["get", "list", "watch"]

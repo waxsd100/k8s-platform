@@ -76229,50 +76229,6 @@
     ]
   },
   {
-    "apiVersion": "rbac.authorization.k8s.io/v1",
-    "kind": "ClusterRole",
-    "metadata": {
-      "labels": {
-        "rbac.kyverno.io/aggregate-to-background-controller": "true"
-      },
-      "name": "kyverno:background-controller:headlamp-edit"
-    },
-    "rules": [
-      {
-        "apiGroups": [
-          "rbac.authorization.k8s.io"
-        ],
-        "resources": [
-          "rolebindings"
-        ],
-        "verbs": [
-          "get",
-          "list",
-          "watch",
-          "create",
-          "update",
-          "patch",
-          "delete"
-        ]
-      },
-      {
-        "apiGroups": [
-          "rbac.authorization.k8s.io"
-        ],
-        "resourceNames": [
-          "edit",
-          "headlamp-user-prod-ops"
-        ],
-        "resources": [
-          "clusterroles"
-        ],
-        "verbs": [
-          "bind"
-        ]
-      }
-    ]
-  },
-  {
     "aggregationRule": {
       "clusterRoleSelectors": [
         {
@@ -79328,6 +79284,108 @@
     "apiVersion": "admissionregistration.k8s.io/v1",
     "kind": "ValidatingAdmissionPolicy",
     "metadata": {
+      "name": "headlamp-backup-boundary"
+    },
+    "spec": {
+      "failurePolicy": "Fail",
+      "matchConditions": [
+        {
+          "expression": "request.userInfo.username == 'system:serviceaccount:headlamp:headlamp-user'",
+          "name": "only-headlamp-user"
+        }
+      ],
+      "matchConstraints": {
+        "resourceRules": [
+          {
+            "apiGroups": [
+              "*"
+            ],
+            "apiVersions": [
+              "*"
+            ],
+            "operations": [
+              "CREATE",
+              "UPDATE",
+              "DELETE",
+              "CONNECT"
+            ],
+            "resources": [
+              "*/*",
+              "*"
+            ]
+          }
+        ]
+      },
+      "validations": [
+        {
+          "expression": "!(\n\n  request.operation == 'DELETE' &&\n  request.resource.group == '' &&\n  request.resource.resource == 'namespaces' &&\n  variables.reqSubResource == '' &&\n  (\n    variables.targetName in ['infra', 'kyverno', 'headlamp', 'resource-group-system'] ||\n    variables.targetName.startsWith('kube-') ||\n    variables.targetName.startsWith('gke-') ||\n    variables.targetName.startsWith('gmp-') ||\n    variables.targetName.startsWith('config-management-')\n  )\n)",
+          "message": "Headlamp から基盤システム Namespace（infra / kyverno / headlamp / kube-* / config-management-* 等）自体を 削除することはできません。"
+        },
+        {
+          "expression": "!variables.isControlPlaneNamespace || (request.operation == 'DELETE' && request.resource.group == '' && request.resource.resource == 'pods' && variables.reqSubResource == '') || (request.operation == 'CONNECT' && request.resource.group == '' && request.resource.resource == 'pods' && variables.reqSubResource == 'portforward') || variables.isAllowedRootSyncAnnotationUpdate",
+          "message": "制御プレーン Namespace（kube-* / config-management-* / kyverno 等）では、Pod の再起動（DELETE）・ port-forward・RootSync のアノテーション更新のみ Headlamp から実行できます。定義変更は Git で行ってください。"
+        },
+        {
+          "expression": "variables.reqNs != 'infra' || !(\n\n  (request.resource.group == 'apps' && request.resource.resource == 'deployments' && variables.targetName == 'rest-server') ||\n  (request.resource.group == '' && request.resource.resource == 'services' && variables.targetName == 'rest-server') ||\n  (request.resource.group == 'networking.k8s.io' && request.resource.resource == 'networkpolicies' && variables.targetName == 'rest-server-ingress') ||\n  (request.resource.group == 'batch' && request.resource.resource == 'cronjobs' && variables.targetName == 'backup-watchdog') ||\n  (\n    request.resource.group == 'batch' &&\n    request.resource.resource == 'cronjobs' &&\n    variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance'] &&\n    !variables.isBackupCronJobSuspendOnlyUpdate\n  ) ||\n  (request.resource.group == '' && request.resource.resource == 'secrets' && variables.targetName in ['restic-client', 'rest-server-htpasswd']) ||\n  (request.resource.group == 'external-secrets.io' && request.resource.resource == 'externalsecrets' && variables.targetName == 'restic-secrets') ||\n  (request.resource.group == '' && request.resource.resource == 'configmaps' && (variables.targetName == 'restic-config' || variables.targetName.startsWith('backup-scripts'))) ||\n  (request.resource.group == '' && request.resource.resource == 'serviceaccounts' && variables.targetName in ['restic-rest-server', 'restic-maintenance', 'db-backup', 'manifest-backup', 'pvc-backup', 'pvc-backup-mover', 'backup-watchdog'])\n)",
+          "message": "バックアップ基盤（rest-server / backup-watchdog / restic 認証情報・設定・専用 SA）を Headlamp から変更・削除することはできません （バックアップ 4 CronJob は一時停止・再開〔spec.suspend〕と Spawn Job、Pod は再起動〔DELETE〕のみ可能です）。"
+        },
+        {
+          "expression": "variables.reqNs != 'infra' || (\n\n  !(\n    request.operation == 'CREATE' &&\n    request.resource.group == 'batch' &&\n    request.resource.resource == 'jobs' &&\n    object != null && type(object) == type({}) &&\n    has(object.metadata) && type(object.metadata) == type({}) &&\n    has(object.metadata.ownerReferences) && type(object.metadata.ownerReferences) == list &&\n    object.metadata.ownerReferences.exists(o, o != null && type(o) == type({}) && has(o.name) && o.name == 'backup-watchdog')\n  ) &&\n  (\n    variables.isSpawnedFromProtectedBackupCronJob ||\n    variables.workloadPodSpec == null ||\n    (\n      !(\n        has(variables.workloadPodSpec.serviceAccountName) &&\n        type(variables.workloadPodSpec.serviceAccountName) == string &&\n        variables.workloadPodSpec.serviceAccountName in [\n          'restic-rest-server',\n          'restic-maintenance',\n          'db-backup',\n          'manifest-backup',\n          'pvc-backup',\n          'pvc-backup-mover',\n          'backup-watchdog'\n        ]\n      ) &&\n      !(\n        has(variables.workloadPodSpec.serviceAccount) &&\n        type(variables.workloadPodSpec.serviceAccount) == string &&\n        variables.workloadPodSpec.serviceAccount in [\n          'restic-rest-server',\n          'restic-maintenance',\n          'db-backup',\n          'manifest-backup',\n          'pvc-backup',\n          'pvc-backup-mover',\n          'backup-watchdog'\n        ]\n      ) &&\n      !(\n        has(variables.workloadPodSpec.volumes) &&\n        type(variables.workloadPodSpec.volumes) == list &&\n        variables.workloadPodSpec.volumes.exists(v,\n          v != null && type(v) == type({}) &&\n          has(v.csi) && type(v.csi) == type({}) &&\n          has(v.csi.driver) && v.csi.driver == 'gcsfuse.csi.storage.gke.io'\n        )\n      )\n    )\n  ) &&\n  !(\n    request.resource.group == '' &&\n    request.resource.resource == 'pods' &&\n    variables.reqSubResource in ['exec', 'attach', 'ephemeralcontainers'] &&\n    (\n      variables.targetName.startsWith('rest-server-') ||\n      variables.targetName.startsWith('restic-maintenance-') ||\n      variables.targetName.startsWith('db-backup-') ||\n      variables.targetName.startsWith('manifest-backup-') ||\n      variables.targetName.startsWith('pvc-backup-') ||\n      variables.targetName.startsWith('backup-watchdog-')\n    )\n  )\n)",
+          "message": "infra Namespace でバックアップ専用 SA・GCS FUSE リポジトリボリュームを直接使うワークロードの作成や、 バックアップ用 Pod（rest-server / restic-maintenance / db-backup / pvc-backup / backup-watchdog 等）への exec / attach / ephemeralcontainers は禁止されています。"
+        }
+      ],
+      "variables": [
+        {
+          "expression": "has(request.namespace) ? request.namespace : ''",
+          "name": "reqNs"
+        },
+        {
+          "expression": "has(request.name) ? request.name : ''",
+          "name": "reqName"
+        },
+        {
+          "expression": "has(request.subResource) ? request.subResource : ''",
+          "name": "reqSubResource"
+        },
+        {
+          "expression": "object != null && type(object) == type({}) && has(object.metadata) && type(object.metadata) == type({}) && has(object.metadata.name) && type(object.metadata.name) == string\n\n  ? object.metadata.name\n  : ''",
+          "name": "objName"
+        },
+        {
+          "expression": "oldObject != null && type(oldObject) == type({}) && has(oldObject.metadata) && type(oldObject.metadata) == type({}) && has(oldObject.metadata.name) && type(oldObject.metadata.name) == string\n\n  ? oldObject.metadata.name\n  : ''",
+          "name": "oldObjName"
+        },
+        {
+          "expression": "variables.reqName != ''\n\n  ? variables.reqName\n  : (variables.objName != '' ? variables.objName : variables.oldObjName)",
+          "name": "targetName"
+        },
+        {
+          "expression": "variables.reqNs in ['kyverno', 'resource-group-system'] || variables.reqNs.startsWith('kube-') || variables.reqNs.startsWith('gke-') || variables.reqNs.startsWith('gmp-') || variables.reqNs.startsWith('config-management-')",
+          "name": "isControlPlaneNamespace"
+        },
+        {
+          "expression": "request.operation == 'UPDATE' && variables.reqSubResource == '' && request.resource.group == 'configsync.gke.io' && request.resource.resource == 'rootsyncs' && object != null && type(object) == type({}) && oldObject != null && type(oldObject) == type({}) && (has(object.spec) ? object.spec : null) == (has(oldObject.spec) ? oldObject.spec : null) && (has(object.metadata) && has(object.metadata.labels) ? object.metadata.labels : {}) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&\n(has(object.metadata) && has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&\n(has(object.metadata) && has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])",
+          "name": "isAllowedRootSyncAnnotationUpdate"
+        },
+        {
+          "expression": "request.operation == 'UPDATE' && variables.reqSubResource == '' && request.resource.group == 'batch' && request.resource.resource == 'cronjobs' && variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance'] && object != null && type(object) == type({}) && oldObject != null && type(oldObject) == type({}) && has(object.spec) && type(object.spec) == type({}) && has(oldObject.spec) && type(oldObject.spec) == type({}) && object.spec.all(k, k == 'suspend' || (k in oldObject.spec && object.spec[k] == oldObject.spec[k])) && oldObject.spec.all(k, k == 'suspend' || k in object.spec) && (has(object.metadata) && has(object.metadata.labels) ? object.metadata.labels : {}) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&\n(has(object.metadata) && has(object.metadata.annotations) ? object.metadata.annotations : {}) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}) &&\n(has(object.metadata) && has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&\n(has(object.metadata) && has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])",
+          "name": "isBackupCronJobSuspendOnlyUpdate"
+        },
+        {
+          "expression": "request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'batch' && request.resource.resource == 'jobs' && object != null && type(object) == type({}) && has(object.metadata) && type(object.metadata) == type({}) && has(object.metadata.ownerReferences) && type(object.metadata.ownerReferences) == list && object.metadata.ownerReferences.exists(o,\n\n  o != null && type(o) == type({}) &&\n  has(o.kind) && o.kind == 'CronJob' &&\n  has(o.name) && o.name in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance']\n)",
+          "name": "isSpawnedFromProtectedBackupCronJob"
+        },
+        {
+          "expression": "!(variables.reqSubResource == '' && request.operation in ['CREATE', 'UPDATE']) || object == null || type(object) != type({})\n\n  ? null\n  : (request.resource.group == '' && request.resource.resource == 'pods'\n      ? (has(object.spec) && type(object.spec) == type({}) ? object.spec : null)\n      : (request.resource.group == '' && request.resource.resource == 'podtemplates'\n          ? (has(object.template) && type(object.template) == type({}) && has(object.template.spec) && type(object.template.spec) == type({}) ? object.template.spec : null)\n          : (((request.resource.group == '' && request.resource.resource == 'replicationcontrollers') ||\n              (request.resource.group == 'apps' && request.resource.resource in ['deployments', 'statefulsets', 'daemonsets', 'replicasets']) ||\n              (request.resource.group == 'batch' && request.resource.resource == 'jobs'))\n              ? (has(object.spec) && type(object.spec) == type({}) && has(object.spec.template) && type(object.spec.template) == type({}) && has(object.spec.template.spec) && type(object.spec.template.spec) == type({}) ? object.spec.template.spec : null)\n              : (request.resource.group == 'batch' && request.resource.resource == 'cronjobs'\n                  ? (has(object.spec) && type(object.spec) == type({}) && has(object.spec.jobTemplate) && type(object.spec.jobTemplate) == type({}) && has(object.spec.jobTemplate.spec) && type(object.spec.jobTemplate.spec) == type({}) && has(object.spec.jobTemplate.spec.template) && type(object.spec.jobTemplate.spec.template) == type({}) && has(object.spec.jobTemplate.spec.template.spec) && type(object.spec.jobTemplate.spec.template.spec) == type({}) ? object.spec.jobTemplate.spec.template.spec : null)\n                  : null))))",
+          "name": "workloadPodSpec"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "admissionregistration.k8s.io/v1",
+    "kind": "ValidatingAdmissionPolicy",
+    "metadata": {
       "name": "vela-application-guard"
     },
     "spec": {
@@ -79784,6 +79842,19 @@
     },
     "spec": {
       "policyName": "db-backup-exec-boundary",
+      "validationActions": [
+        "Deny"
+      ]
+    }
+  },
+  {
+    "apiVersion": "admissionregistration.k8s.io/v1",
+    "kind": "ValidatingAdmissionPolicyBinding",
+    "metadata": {
+      "name": "headlamp-backup-boundary"
+    },
+    "spec": {
+      "policyName": "headlamp-backup-boundary",
       "validationActions": [
         "Deny"
       ]
@@ -81264,8 +81335,8 @@
     "metadata": {
       "annotations": {
         "policies.kyverno.io/category": "Multi-Tenancy",
-        "policies.kyverno.io/description": "headlamp/headlamp-user が infra で作る Job をバックアップの CronJob の複製に、 CronJob の更新を spec.suspend だけに限る。",
-        "policies.kyverno.io/title": "Limit Headlamp to running and suspending backup CronJobs"
+        "policies.kyverno.io/description": "headlamp/headlamp-user がバックアップ 4 CronJob から Spawn Job する際のテンプレート完全一致と、 バックアップ専用 SA で動く Pod への exec / attach 禁止を検証する（vela-promote 等の操作は許可）。",
+        "policies.kyverno.io/title": "Protect backup jobs and pods from tampering via Headlamp"
       },
       "name": "headlamp-backup-ops"
     },
@@ -81281,10 +81352,16 @@
               }
             },
             {
+              "name": "isBackupCronJobOwner",
+              "variable": {
+                "jmesPath": "contains(`[\"db-backup\", \"manifest-backup\", \"pvc-backup\", \"restic-maintenance\"]`, owner.name || '')"
+              }
+            },
+            {
               "apiCall": {
                 "default": {},
                 "jmesPath": "@",
-                "urlPath": "/apis/batch/v1/namespaces/infra/cronjobs/{{ owner.name || 'none' }}"
+                "urlPath": "/apis/batch/v1/namespaces/infra/cronjobs/{{ (isBackupCronJobOwner && owner.name) || 'db-backup' }}"
               },
               "name": "cronjob"
             }
@@ -81306,21 +81383,20 @@
               }
             ]
           },
-          "name": "spawn-from-backup-cronjob-only",
+          "name": "verify-backup-cronjob-spawn-template",
+          "preconditions": {
+            "all": [
+              {
+                "key": "{{ isBackupCronJobOwner }}",
+                "operator": "Equals",
+                "value": true
+              }
+            ]
+          },
           "validate": {
             "deny": {
               "conditions": {
                 "any": [
-                  {
-                    "key": "{{ owner.name || '' }}",
-                    "operator": "AnyNotIn",
-                    "value": [
-                      "db-backup",
-                      "manifest-backup",
-                      "pvc-backup",
-                      "restic-maintenance"
-                    ]
-                  },
                   {
                     "key": "{{ owner.uid || 'none' }}",
                     "operator": "NotEquals",
@@ -81375,7 +81451,7 @@
               }
             },
             "failureAction": "Enforce",
-            "message": "Headlamp から infra に作れる Job は、バックアップの CronJob（db-backup / manifest-backup / pvc-backup / restic-maintenance）の「Spawn Job」だけです。"
+            "message": "バックアップの CronJob（db-backup / manifest-backup / pvc-backup / restic-maintenance）を 持ち主とする Job は、CronJob の jobTemplate と同一の「Spawn Job」のみ作成できます。"
           }
         },
         {
@@ -81385,6 +81461,12 @@
                 "resources": {
                   "kinds": [
                     "CronJob"
+                  ],
+                  "names": [
+                    "db-backup",
+                    "manifest-backup",
+                    "pvc-backup",
+                    "restic-maintenance"
                   ],
                   "namespaces": [
                     "infra"
@@ -81396,7 +81478,7 @@
               }
             ]
           },
-          "name": "suspend-only",
+          "name": "suspend-only-on-backup-cronjobs",
           "validate": {
             "deny": {
               "conditions": {
@@ -81430,7 +81512,61 @@
               }
             },
             "failureAction": "Enforce",
-            "message": "Headlamp から変えられるのは、バックアップの CronJob の一時停止・再開（spec.suspend）だけです。 スケジュールや中身・メタデータ（labels / annotations / ownerReferences / finalizers）は Git で変えてください。"
+            "message": "バックアップ 4 CronJob で Headlamp から変えられるのは一時停止・再開（spec.suspend）だけです。 スケジュールや中身・メタデータ（labels / annotations / ownerReferences / finalizers）は Git で変えてください。"
+          }
+        },
+        {
+          "context": [
+            {
+              "apiCall": {
+                "default": "",
+                "jmesPath": "spec.serviceAccountName || ''",
+                "urlPath": "/api/v1/namespaces/infra/pods/{{request.name}}"
+              },
+              "name": "podServiceAccount"
+            }
+          ],
+          "match": {
+            "any": [
+              {
+                "resources": {
+                  "kinds": [
+                    "Pod/exec",
+                    "Pod/attach"
+                  ],
+                  "namespaces": [
+                    "infra"
+                  ],
+                  "operations": [
+                    "CONNECT"
+                  ]
+                }
+              }
+            ]
+          },
+          "name": "deny-exec-or-attach-to-backup-pods",
+          "validate": {
+            "deny": {
+              "conditions": {
+                "any": [
+                  {
+                    "key": "{{ podServiceAccount }}",
+                    "operator": "AnyIn",
+                    "value": [
+                      "restic-rest-server",
+                      "restic-maintenance",
+                      "db-backup",
+                      "manifest-backup",
+                      "pvc-backup",
+                      "pvc-backup-mover",
+                      "backup-watchdog"
+                    ]
+                  }
+                ]
+              }
+            },
+            "failureAction": "Enforce",
+            "message": "バックアップ専用 ServiceAccount で動作する Pod（rest-server / restic-maintenance / db-backup / manifest-backup / pvc-backup / backup-watchdog）へ Headlamp から exec / attach することはできません。"
           }
         }
       ],
@@ -81438,170 +81574,11 @@
         "failurePolicy": "Fail",
         "matchConditions": [
           {
-            "expression": "request.userInfo.username == 'system:serviceaccount:headlamp:headlamp-user'",
-            "name": "only-headlamp-user"
+            "expression": "request.userInfo.username == 'system:serviceaccount:headlamp:headlamp-user' && request.namespace == 'infra'",
+            "name": "only-headlamp-user-in-infra"
           }
         ]
       }
-    }
-  },
-  {
-    "apiVersion": "kyverno.io/v1",
-    "kind": "ClusterPolicy",
-    "metadata": {
-      "annotations": {
-        "policies.kyverno.io/category": "Multi-Tenancy",
-        "policies.kyverno.io/description": "headlamp/headlamp-user に、dev（usage.oam.dev/runtime=target）の Namespace では edit を、 本番（prod-*）の Namespace では Secret の閲覧や書き換えを含まない headlamp-user-prod-ops （Pod 削除・ConfigMap 閲覧・ExternalSecret 状態確認）の RoleBinding を生成する。",
-        "policies.kyverno.io/title": "Grant Headlamp scoped access on app namespaces"
-      },
-      "name": "headlamp-edit-app-namespaces"
-    },
-    "spec": {
-      "rules": [
-        {
-          "exclude": {
-            "any": [
-              {
-                "resources": {
-                  "kinds": [
-                    "Namespace"
-                  ],
-                  "names": [
-                    "default",
-                    "prod",
-                    "kube-*",
-                    "gke-*",
-                    "gmp-*",
-                    "config-management-*",
-                    "resource-group-system",
-                    "infra",
-                    "external-secrets",
-                    "kyverno",
-                    "reloader",
-                    "headlamp",
-                    "dev-access",
-                    "vela-system",
-                    "velaux-store",
-                    "prod-*"
-                  ]
-                }
-              }
-            ]
-          },
-          "generate": {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "data": {
-              "roleRef": {
-                "apiGroup": "rbac.authorization.k8s.io",
-                "kind": "ClusterRole",
-                "name": "edit"
-              },
-              "subjects": [
-                {
-                  "kind": "ServiceAccount",
-                  "name": "headlamp-user",
-                  "namespace": "headlamp"
-                }
-              ]
-            },
-            "generateExisting": true,
-            "kind": "RoleBinding",
-            "name": "headlamp-user-dev-edit",
-            "namespace": "{{request.object.metadata.name}}",
-            "synchronize": true
-          },
-          "match": {
-            "any": [
-              {
-                "resources": {
-                  "kinds": [
-                    "Namespace"
-                  ],
-                  "selector": {
-                    "matchExpressions": [
-                      {
-                        "key": "app.kubernetes.io/managed-by",
-                        "operator": "DoesNotExist"
-                      }
-                    ],
-                    "matchLabels": {
-                      "usage.oam.dev/runtime": "target"
-                    }
-                  }
-                }
-              }
-            ]
-          },
-          "name": "rolebinding-dev"
-        },
-        {
-          "exclude": {
-            "any": [
-              {
-                "resources": {
-                  "kinds": [
-                    "Namespace"
-                  ],
-                  "names": [
-                    "default",
-                    "prod",
-                    "kube-*",
-                    "gke-*",
-                    "gmp-*",
-                    "config-management-*",
-                    "resource-group-system",
-                    "infra",
-                    "external-secrets",
-                    "kyverno",
-                    "reloader",
-                    "headlamp",
-                    "dev-access",
-                    "vela-system",
-                    "velaux-store"
-                  ]
-                }
-              }
-            ]
-          },
-          "generate": {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "data": {
-              "roleRef": {
-                "apiGroup": "rbac.authorization.k8s.io",
-                "kind": "ClusterRole",
-                "name": "headlamp-user-prod-ops"
-              },
-              "subjects": [
-                {
-                  "kind": "ServiceAccount",
-                  "name": "headlamp-user",
-                  "namespace": "headlamp"
-                }
-              ]
-            },
-            "generateExisting": true,
-            "kind": "RoleBinding",
-            "name": "headlamp-user-prod-ops",
-            "namespace": "{{request.object.metadata.name}}",
-            "synchronize": true
-          },
-          "match": {
-            "any": [
-              {
-                "resources": {
-                  "kinds": [
-                    "Namespace"
-                  ],
-                  "names": [
-                    "prod-*"
-                  ]
-                }
-              }
-            ]
-          },
-          "name": "rolebinding-prod"
-        }
-      ]
     }
   },
   {
