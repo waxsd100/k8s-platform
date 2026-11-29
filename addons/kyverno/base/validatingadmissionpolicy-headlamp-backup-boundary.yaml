@@ -1,0 +1,272 @@
+# =============================================================================
+# Headlamp 管理者用 SA（headlamp/headlamp-user）のバックアップ保護・制御プレーン奪取防止 VAP
+#
+# 背景:
+#   headlamp/headlamp-user は管理者用ダッシュボード（dashboard.wax100.io）のログイン用 SA であり、
+#   ClusterRole/headlamp-user-admin によって Dev・本番（prod-*）・基盤 Namespace の操作、
+#   Namespace 削除、Secret 閲覧編集、Pod exec / port-forward 等を幅広く行える。
+#
+#   ただし万一のトークン漏洩や誤操作でも「バックアップまで同時に消される（ランサムウェア被害）」および
+#   「cluster-admin を持つシステムコントローラ（root-reconciler 等）経由で本 VAP 自体を消される」事態を防ぐため、
+#   API サーバー組み込みの ValidatingAdmissionPolicy（Kyverno 停止中も有効・kube-system 等も対象）で
+#   以下の最小限の保護境界だけを強制する:
+#     1. コアシステム Namespace（infra / kyverno / headlamp / resource-group-system / kube-* / gke-* /
+#        gmp-* / config-management-*）自体の DELETE を拒否（dev-* / prod-* 等の削除・finalizer 解除は可）
+#     2. 制御プレーン Namespace（kube-* / gke-* / gmp-* / config-management-* / resource-group-system / kyverno）
+#        では、詰まった Pod の再起動（Pod DELETE）・port-forward・RootSync のアノテーション更新（再同期トリガ）を許可し、
+#        cluster-admin 奪取につながるワークロード書込や exec / attach / ephemeralcontainers を拒否
+#     3. infra Namespace のバックアップ基盤（rest-server・backup-watchdog・restic-maintenance・
+#        db-backup・manifest-backup・pvc-backup・restic 認証情報/設定/専用 SA・gcsfuse バケット直マウント）の
+#        改ざん・削除・exec を拒否（バックアップ 4 CronJob の Spawn Job と spec.suspend 切替、rest-server 等の
+#        Pod 再起動、および vela-promote / backrest / cloudflared / ingress-nginx の全操作は許可）
+# =============================================================================
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: headlamp-backup-boundary
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE", "CONNECT"]
+        resources: ["*/*", "*"]
+  matchConditions:
+    - name: only-headlamp-user
+      expression: "request.userInfo.username == 'system:serviceaccount:headlamp:headlamp-user'"
+  variables:
+    - name: reqNs
+      expression: "has(request.namespace) ? request.namespace : ''"
+    - name: reqName
+      expression: "has(request.name) ? request.name : ''"
+    - name: reqSubResource
+      expression: "has(request.subResource) ? request.subResource : ''"
+    - name: objName
+      expression: >-
+        object != null && type(object) == type({}) &&
+        has(object.metadata) && type(object.metadata) == type({}) &&
+        has(object.metadata.name) && type(object.metadata.name) == string
+          ? object.metadata.name
+          : ''
+    - name: oldObjName
+      expression: >-
+        oldObject != null && type(oldObject) == type({}) &&
+        has(oldObject.metadata) && type(oldObject.metadata) == type({}) &&
+        has(oldObject.metadata.name) && type(oldObject.metadata.name) == string
+          ? oldObject.metadata.name
+          : ''
+    - name: targetName
+      expression: >-
+        variables.reqName != ''
+          ? variables.reqName
+          : (variables.objName != '' ? variables.objName : variables.oldObjName)
+    - name: isControlPlaneNamespace
+      expression: >-
+        variables.reqNs in ['kyverno', 'resource-group-system'] ||
+        variables.reqNs.startsWith('kube-') ||
+        variables.reqNs.startsWith('gke-') ||
+        variables.reqNs.startsWith('gmp-') ||
+        variables.reqNs.startsWith('config-management-')
+    - name: isAllowedRootSyncAnnotationUpdate
+      expression: >-
+        request.operation == 'UPDATE' &&
+        variables.reqSubResource == '' &&
+        request.resource.group == 'configsync.gke.io' &&
+        request.resource.resource == 'rootsyncs' &&
+        object != null && type(object) == type({}) &&
+        oldObject != null && type(oldObject) == type({}) &&
+        (has(object.spec) ? object.spec : null) == (has(oldObject.spec) ? oldObject.spec : null) &&
+        (has(object.metadata) && has(object.metadata.labels) ? object.metadata.labels : {}) ==
+          (has(oldObject.metadata) && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
+        (has(object.metadata) && has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==
+          (has(oldObject.metadata) && has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&
+        (has(object.metadata) && has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
+          (has(oldObject.metadata) && has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])
+    - name: isBackupCronJobSuspendOnlyUpdate
+      expression: >-
+        request.operation == 'UPDATE' &&
+        variables.reqSubResource == '' &&
+        request.resource.group == 'batch' &&
+        request.resource.resource == 'cronjobs' &&
+        variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance'] &&
+        object != null && type(object) == type({}) &&
+        oldObject != null && type(oldObject) == type({}) &&
+        has(object.spec) && type(object.spec) == type({}) &&
+        has(oldObject.spec) && type(oldObject.spec) == type({}) &&
+        object.spec.all(k, k == 'suspend' || (k in oldObject.spec && object.spec[k] == oldObject.spec[k])) &&
+        oldObject.spec.all(k, k == 'suspend' || k in object.spec) &&
+        (has(object.metadata) && has(object.metadata.labels) ? object.metadata.labels : {}) ==
+          (has(oldObject.metadata) && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
+        (has(object.metadata) && has(object.metadata.annotations) ? object.metadata.annotations : {}) ==
+          (has(oldObject.metadata) && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}) &&
+        (has(object.metadata) && has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==
+          (has(oldObject.metadata) && has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&
+        (has(object.metadata) && has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
+          (has(oldObject.metadata) && has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])
+    - name: isSpawnedFromProtectedBackupCronJob
+      expression: >-
+        request.operation == 'CREATE' &&
+        variables.reqSubResource == '' &&
+        request.resource.group == 'batch' &&
+        request.resource.resource == 'jobs' &&
+        object != null && type(object) == type({}) &&
+        has(object.metadata) && type(object.metadata) == type({}) &&
+        has(object.metadata.ownerReferences) && type(object.metadata.ownerReferences) == list &&
+        object.metadata.ownerReferences.exists(o,
+          o != null && type(o) == type({}) &&
+          has(o.kind) && o.kind == 'CronJob' &&
+          has(o.name) && o.name in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance']
+        )
+    - name: workloadPodSpec
+      expression: >-
+        !(variables.reqSubResource == '' && request.operation in ['CREATE', 'UPDATE']) || object == null || type(object) != type({})
+          ? null
+          : (request.resource.group == '' && request.resource.resource == 'pods'
+              ? (has(object.spec) && type(object.spec) == type({}) ? object.spec : null)
+              : (request.resource.group == '' && request.resource.resource == 'podtemplates'
+                  ? (has(object.template) && type(object.template) == type({}) && has(object.template.spec) && type(object.template.spec) == type({}) ? object.template.spec : null)
+                  : (((request.resource.group == '' && request.resource.resource == 'replicationcontrollers') ||
+                      (request.resource.group == 'apps' && request.resource.resource in ['deployments', 'statefulsets', 'daemonsets', 'replicasets']) ||
+                      (request.resource.group == 'batch' && request.resource.resource == 'jobs'))
+                      ? (has(object.spec) && type(object.spec) == type({}) && has(object.spec.template) && type(object.spec.template) == type({}) && has(object.spec.template.spec) && type(object.spec.template.spec) == type({}) ? object.spec.template.spec : null)
+                      : (request.resource.group == 'batch' && request.resource.resource == 'cronjobs'
+                          ? (has(object.spec) && type(object.spec) == type({}) && has(object.spec.jobTemplate) && type(object.spec.jobTemplate) == type({}) && has(object.spec.jobTemplate.spec) && type(object.spec.jobTemplate.spec) == type({}) && has(object.spec.jobTemplate.spec.template) && type(object.spec.jobTemplate.spec.template) == type({}) && has(object.spec.jobTemplate.spec.template.spec) && type(object.spec.jobTemplate.spec.template.spec) == type({}) ? object.spec.jobTemplate.spec.template.spec : null)
+                          : null))))
+  validations:
+    # 1. コアシステム Namespace 自体の DELETE を拒否（dev-* / prod-* 等の削除は許可）
+    - expression: >-
+        !(
+          request.operation == 'DELETE' &&
+          request.resource.group == '' &&
+          request.resource.resource == 'namespaces' &&
+          variables.reqSubResource == '' &&
+          (
+            variables.targetName in ['infra', 'kyverno', 'headlamp', 'resource-group-system'] ||
+            variables.targetName.startsWith('kube-') ||
+            variables.targetName.startsWith('gke-') ||
+            variables.targetName.startsWith('gmp-') ||
+            variables.targetName.startsWith('config-management-')
+          )
+        )
+      message: >-
+        Headlamp から基盤システム Namespace（infra / kyverno / headlamp / kube-* / config-management-* 等）自体を
+        削除することはできません。
+
+    # 2. 制御プレーン Namespace（kube-* / gke-* / gmp-* / config-management-* / resource-group-system / kyverno）
+    #    では、Pod の削除（再起動）・port-forward・RootSync のアノテーション更新のみ許可し、cluster-admin 奪取を防ぐ
+    - expression: >-
+        !variables.isControlPlaneNamespace ||
+        (request.operation == 'DELETE' && request.resource.group == '' && request.resource.resource == 'pods' && variables.reqSubResource == '') ||
+        (request.operation == 'CONNECT' && request.resource.group == '' && request.resource.resource == 'pods' && variables.reqSubResource == 'portforward') ||
+        variables.isAllowedRootSyncAnnotationUpdate
+      message: >-
+        制御プレーン Namespace（kube-* / config-management-* / kyverno 等）では、Pod の再起動（DELETE）・
+        port-forward・RootSync のアノテーション更新のみ Headlamp から実行できます。定義変更は Git で行ってください。
+
+    # 3. infra Namespace のバックアップ本体リソース（rest-server・backup-watchdog・restic 認証情報/設定/専用 SA）の
+    #    変更・削除を拒否（バックアップ 4 CronJob の spec.suspend 切替は許可）
+    - expression: >-
+        variables.reqNs != 'infra' ||
+        !(
+          (request.resource.group == 'apps' && request.resource.resource == 'deployments' && variables.targetName == 'rest-server') ||
+          (request.resource.group == '' && request.resource.resource == 'services' && variables.targetName == 'rest-server') ||
+          (request.resource.group == 'networking.k8s.io' && request.resource.resource == 'networkpolicies' && variables.targetName == 'rest-server-ingress') ||
+          (request.resource.group == 'batch' && request.resource.resource == 'cronjobs' && variables.targetName == 'backup-watchdog') ||
+          (
+            request.resource.group == 'batch' &&
+            request.resource.resource == 'cronjobs' &&
+            variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance'] &&
+            !variables.isBackupCronJobSuspendOnlyUpdate
+          ) ||
+          (request.resource.group == '' && request.resource.resource == 'secrets' && variables.targetName in ['restic-client', 'rest-server-htpasswd']) ||
+          (request.resource.group == 'external-secrets.io' && request.resource.resource == 'externalsecrets' && variables.targetName == 'restic-secrets') ||
+          (request.resource.group == '' && request.resource.resource == 'configmaps' && (variables.targetName == 'restic-config' || variables.targetName.startsWith('backup-scripts'))) ||
+          (request.resource.group == '' && request.resource.resource == 'serviceaccounts' && variables.targetName in ['restic-rest-server', 'restic-maintenance', 'db-backup', 'manifest-backup', 'pvc-backup', 'pvc-backup-mover', 'backup-watchdog'])
+        )
+      message: >-
+        バックアップ基盤（rest-server / backup-watchdog / restic 認証情報・設定・専用 SA）を Headlamp から変更・削除することはできません
+        （バックアップ 4 CronJob は一時停止・再開〔spec.suspend〕と Spawn Job、Pod は再起動〔DELETE〕のみ可能です）。
+
+    # 4. infra Namespace でのバックアップ専用 SA 借用・gcsfuse リポジトリ直マウント・backup-watchdog からの Spawn Job、
+    #    およびバックアップ Pod への exec / attach / ephemeralcontainers を拒否
+    - expression: >-
+        variables.reqNs != 'infra' ||
+        (
+          !(
+            request.operation == 'CREATE' &&
+            request.resource.group == 'batch' &&
+            request.resource.resource == 'jobs' &&
+            object != null && type(object) == type({}) &&
+            has(object.metadata) && type(object.metadata) == type({}) &&
+            has(object.metadata.ownerReferences) && type(object.metadata.ownerReferences) == list &&
+            object.metadata.ownerReferences.exists(o, o != null && type(o) == type({}) && has(o.name) && o.name == 'backup-watchdog')
+          ) &&
+          (
+            variables.isSpawnedFromProtectedBackupCronJob ||
+            variables.workloadPodSpec == null ||
+            (
+              !(
+                has(variables.workloadPodSpec.serviceAccountName) &&
+                type(variables.workloadPodSpec.serviceAccountName) == string &&
+                variables.workloadPodSpec.serviceAccountName in [
+                  'restic-rest-server',
+                  'restic-maintenance',
+                  'db-backup',
+                  'manifest-backup',
+                  'pvc-backup',
+                  'pvc-backup-mover',
+                  'backup-watchdog'
+                ]
+              ) &&
+              !(
+                has(variables.workloadPodSpec.serviceAccount) &&
+                type(variables.workloadPodSpec.serviceAccount) == string &&
+                variables.workloadPodSpec.serviceAccount in [
+                  'restic-rest-server',
+                  'restic-maintenance',
+                  'db-backup',
+                  'manifest-backup',
+                  'pvc-backup',
+                  'pvc-backup-mover',
+                  'backup-watchdog'
+                ]
+              ) &&
+              !(
+                has(variables.workloadPodSpec.volumes) &&
+                type(variables.workloadPodSpec.volumes) == list &&
+                variables.workloadPodSpec.volumes.exists(v,
+                  v != null && type(v) == type({}) &&
+                  has(v.csi) && type(v.csi) == type({}) &&
+                  has(v.csi.driver) && v.csi.driver == 'gcsfuse.csi.storage.gke.io'
+                )
+              )
+            )
+          ) &&
+          !(
+            request.resource.group == '' &&
+            request.resource.resource == 'pods' &&
+            variables.reqSubResource in ['exec', 'attach', 'ephemeralcontainers'] &&
+            (
+              variables.targetName.startsWith('rest-server-') ||
+              variables.targetName.startsWith('restic-maintenance-') ||
+              variables.targetName.startsWith('db-backup-') ||
+              variables.targetName.startsWith('manifest-backup-') ||
+              variables.targetName.startsWith('pvc-backup-') ||
+              variables.targetName.startsWith('backup-watchdog-')
+            )
+          )
+        )
+      message: >-
+        infra Namespace でバックアップ専用 SA・GCS FUSE リポジトリボリュームを直接使うワークロードの作成や、
+        バックアップ用 Pod（rest-server / restic-maintenance / db-backup / pvc-backup / backup-watchdog 等）への
+        exec / attach / ephemeralcontainers は禁止されています。
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: headlamp-backup-boundary
+spec:
+  policyName: headlamp-backup-boundary
+  validationActions:
+    - Deny

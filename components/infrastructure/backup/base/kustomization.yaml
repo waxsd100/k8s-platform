@@ -26,7 +26,6 @@ resources:
   - db-backup.yaml
   - manifest-backup.yaml
   - pvc-backup.yaml
-  - headlamp.yaml
   - watchdog.yaml
 
 # スクリプトはファイルのまま置き、ConfigMap にして /scripts にマウントする

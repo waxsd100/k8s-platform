@@ -132,9 +132,9 @@ Headlamp（`https://dashboard.wax100.io`）で **Workloads → CronJobs → Name
 | 再開       | **Resume**    | 定期実行を戻す                                                                                             |
 
 スケジュール・保持期間・対象の変更は Git（このリポジトリ）で行います。Headlamp からは変えられません
-（Kyverno の `headlamp-backup-ops` が、CronJob と同じ中身ではない Job の作成と、`spec.suspend` 以外の変更を拒否します）。
+（VAP の `headlamp-backup-boundary` と Kyverno の `headlamp-backup-ops` が、CronJob と同じ中身ではないバックアップ Job の作成と、`spec.suspend` 以外の変更を拒否します）。
 **一時停止したままにしないこと。** 止めている間はバックアップが取られません（`backup-watchdog` が次の確認で失敗させて知らせます）。
-`backup-watchdog` は Headlamp からは操作できません（Spawn Job も Suspend も拒否されます。`components/infrastructure/backup/base/watchdog.yaml` の説明）。
+`backup-watchdog` は Headlamp からは操作できません（Spawn Job も Suspend も削除も拒否されます。`components/infrastructure/backup/base/watchdog.yaml` の説明）。
 
 ### 4.2 後片付けの警告
 

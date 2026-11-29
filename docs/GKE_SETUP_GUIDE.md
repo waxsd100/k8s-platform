@@ -565,7 +565,7 @@ Cloudflare Access を通ったあと、トークンを求められる。トー�
 kubectl create token headlamp-user -n headlamp --duration=24h
 ```
 
-権限はクラスタ全体が `configmaps` と `secrets` を除外した **`headlamp-user-view`**（Secret と `velaux-store` の ConfigMap は見えない）、`edit` は VelaUX が作った Namespace（`usage.oam.dev/runtime=target`）だけ。本番（`prod-*`）では `headlamp-user-prod-ops` により、Pod の削除（詰まった Pod の再起動）・`prod-*` 内 ConfigMap の閲覧・ExternalSecret の同期状態の確認だけができ、Secret の閲覧・exec・Deployment の変更はできない（`addons/kyverno/base/clusterpolicy-headlamp-edit.yaml`、`addons/headlamp/base/rbac.yaml`）。また `infra` Namespace の 4 つのバックアップ CronJob（`db-backup` / `manifest-backup` / `pvc-backup` / `restic-maintenance`）に限り、Headlamp から **Spawn Job**（手動実行）・**Suspend**・**Resume** ができる（`addons/kyverno/base/clusterpolicy-headlamp-backup-ops.yaml` でテンプレート改ざんや `spec.suspend` 以外の変更を拒否）。本番の変更は Git の PR で行う。
+管理者専用ダッシュボードのため、**`headlamp-user-admin`**（`addons/headlamp/base/rbac.yaml`）により Dev・本番（`prod-*`）・基盤 Namespace を横断して Namespace の作成/削除・Secret/ConfigMap の閲覧編集・Pod の再起動/exec/port-forward・ワークロードの編集/スケール・KubeVela/ExternalSecret/RootSync 操作・`vela-promote` の即時実行（Spawn Job）など基本的に全操作を行えます。ただし誤操作やトークン漏洩時のランサムウェア対策として、RBAC/Admission ポリシー自体の書き換えと、`infra` のバックアップ基盤（`rest-server`・`backup-watchdog` 等）の改ざん（4 つのバックアップ CronJob は **Spawn Job** と **Suspend / Resume** のみ可）および共通ワークロード安全境界（`app-storage-network-boundary` 等）だけは VAP（`headlamp-backup-boundary`）と Kyverno（`headlamp-backup-ops`）で保護しています。恒久的な本番変更は Git の PR で行ってください。
 
 ### 8.9.1 kubectl のコンテキストを dev と本番で分ける
 

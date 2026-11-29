@@ -120,7 +120,7 @@ kubectl get componentdefinitions -n vela-system
      - `pin-apps-to-apps-pool`: `apps-pool`（Spot）へ配置固定 + 既定 requests（`100m` / `128Mi`）+ `RuntimeDefault` seccomp 注入
      - `run-dev-in-gvisor`: Dev の全 Pod を gVisor（GKE Sandbox）で隔離実行
      - `environment-isolation`: `environment-isolation` / `dev-access-relay` / `dev-to-dev` NetworkPolicy を自動生成
-     - `environment-access` / `headlamp-edit-app-namespaces`: `wax100-dev`・`headlamp-user` へ Dev Namespace の編集権限を付与
+     - `environment-access`: `wax100-dev` へ Dev Namespace の編集権限を付与（管理者用 Headlamp の `headlamp-user` は `headlamp-user-admin` で全環境操作可）
 2. Application を作成し、厳選された定義から組み合わせてデプロイします。
    - **ComponentDefinition（5 種）**: `webservice`, `worker`, `task`, `cron-task`, `statefulset`
    - **TraitDefinition（25 種）**: `env`, `scaler`, `storage`, `volumes`, `pvc`, `resource`, `expose`, `gateway`, `ingress-1-20`, `annotations`, `labels`, `command`, `init-container`, `sidecar`, `k8s-update-strategy` 等
@@ -144,7 +144,7 @@ kubectl get componentdefinitions -n vela-system
    kubectl label ns <dev の Namespace> wax100.io/single-replica=true
    ```
 
-   毎時 15 分を待たずに即時実行する場合は手動 Job を起動します。
+   毎時 15 分を待たずに即時実行する場合は、Headlamp（`dashboard.wax100.io`）で `infra` の `vela-promote` CronJob を **Spawn Job** するか、手動 Job を起動します。
 
    ```powershell
    kubectl create job --from=cronjob/vela-promote vela-promote-manual -n infra
@@ -167,11 +167,11 @@ API サーバー組み込み VAP `velaux-cluster-boundary` および Kyverno `ve
 - 既存の Dev Namespace からの `usage.oam.dev/runtime=target` ラベル剥奪（gVisor・ネットワーク隔離の迂回防止）
 - 保護対象 Namespace（`default` / `prod` / `prod-*` / システム・プラットフォーム全般）・Config Sync 管理下・本番昇格中（`wax100.io/promote=true`）の Namespace 削除
 
-（`wax100.io/promote=true` が付いた Dev Namespace を削除したい場合は、管理者コンテキスト `wax100-admin` からラベルを外すか `kubectl delete ns <dev の Namespace>` を実行してください。）
+（`wax100.io/promote=true` が付いた Dev Namespace を削除したい場合は、Headlamp（`dashboard.wax100.io`）または管理者コンテキスト `wax100-admin` から削除してください。）
 
 ## 6. 運用上の注意・アップグレード
 
-- **最小権限 RBAC と 3 層境界**: `velaux-server`（`kubevela-ux`）にはクラスタ全体の Secret 読取権限が無く、`velaux-store` の ConfigMap（JWT 署名鍵・bcrypt ハッシュ格納先）も `wax100-cluster-view` / `headlamp-user-view` から隔離しています。依然として Dev 環境の作成・操作とクラスタ状態閲覧が可能な管理画面であるため、Cloudflare Access（`platform_admin_emails`）と VelaUX 認証の二重保護を維持してください。
+- **最小権限 RBAC と 3 層境界**: `velaux-server`（`kubevela-ux`）にはクラスタ全体の Secret 読取権限が無く、`velaux-store` の ConfigMap（JWT 署名鍵・bcrypt ハッシュ格納先）も非管理者の `wax100-cluster-view` から隔離しています。依然として Dev 環境の作成・操作とクラスタ状態閲覧が可能な管理画面であるため、Cloudflare Access（`platform_admin_emails`）と VelaUX 認証の二重保護を維持してください。
 - **許可された Definition 以外が使えない理由**: `vela-application-guard` VAP が `addons/kubevela/base/definitions/` の 48 定義と 1:1 で照合し、`k8s-objects` / `raw` / `ref-objects` / `vela-cli` / `apply-terraform-*` や `app.oam.dev/service-account-name`・`service-account` の `privileges`・他 Namespace `topology` を拒否します。新しい Definition を追加したい場合は `addons/kubevela/base/definitions/` と `addons/kyverno/base/validatingadmissionpolicy-vela-core-boundary.yaml`（および必要なら `components/infrastructure/vela-promote/base/promote.rb`）をセットで PR レビューして追加してください。
 - **イメージのダイジェスト固定**: `oamdev/vela-core:v1.12.0-alpha.3@sha256:...`（`addons/kubevela/base/kustomization.yaml`）および `ghcr.io/waxsd100/velaux:main-ja@sha256:...`（`components/infrastructure/velaux/base/deployment.yaml`、`waxsd100/velaux` の `main` ブランチからビルド）は digest 固定です。アップグレード時はチャート版・イメージタグ・digest を同時に更新し、`cargo make pre-commit` で `op: test` パッチガード・`check-backup-consistency.sh`・`_result.json` 差分を確認してください。
 - **Spot ノード回収時の挙動**: `vela-core` と `velaux-server` は RWO PVC を持たないステートレス Deployment（状態は Kubernetes API / `velaux-store` に保存）のため、Spot 退避時は数十秒で再起動・復旧します。稼働中のアプリ Pod には影響しません。

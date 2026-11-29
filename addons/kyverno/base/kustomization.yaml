@@ -14,7 +14,6 @@ resources:
   - deletingpolicy-config-sync-placement.yaml
   - clusterpolicy-db-backup-exec.yaml
   - clusterpolicy-pvc-backup-job.yaml
-  - clusterpolicy-headlamp-edit.yaml
   - clusterpolicy-headlamp-backup-ops.yaml
   - clusterpolicy-environment-isolation.yaml
   - clusterpolicy-environment-access.yaml
@@ -26,6 +25,7 @@ resources:
   - validatingadmissionpolicy-vela-core-boundary.yaml
   - validatingadmissionpolicy-vela-promote-boundary.yaml
   - validatingadmissionpolicy-db-backup-exec-boundary.yaml
+  - validatingadmissionpolicy-headlamp-backup-boundary.yaml
   - validatingadmissionpolicy-app-storage-network-boundary.yaml
 
 helmCharts:
