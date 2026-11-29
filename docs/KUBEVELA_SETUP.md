@@ -191,9 +191,9 @@ API サーバー組み込み VAP `velaux-cluster-boundary` および Kyverno `ve
 
 ### よくあるエラーと確認コマンド
 
-| 症状                                        | 確認先・対処                                                                                                                                           |
-| :------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VelaUX にアクセスできない / 502             | `kubectl get pods -n vela-system`、`kubectl logs -n vela-system deploy/velaux-server`、`kubectl logs -n infra deploy/cloudflared` を確認               |
-| Application 作成時に Admission 拒否         | `vela-application-guard` / `velaux-cluster-boundary` / `ingress-hosts-by-environment` のメッセージを確認（許可外 Definition・`dev-` 以外のホスト名等） |
-| `pj-production` で Config Sync ドリフト     | `pj-production` に `client.lifecycle.config.k8s.io/mutation: ignore` アノテーションが付いているか確認（§2.3）                                          |
-| 昇格済み Dev Namespace が UI から消せない   | `wax100.io/promote=true` 保護が効いています。§5 のとおり `wax100-admin` からラベル解除または `kubectl delete ns <dev の Namespace>` を実行             |
+| 症状                                      | 確認先・対処                                                                                                                                           |
+| :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VelaUX にアクセスできない / 502           | `kubectl get pods -n vela-system`、`kubectl logs -n vela-system deploy/velaux-server`、`kubectl logs -n infra deploy/cloudflared` を確認               |
+| Application 作成時に Admission 拒否       | `vela-application-guard` / `velaux-cluster-boundary` / `ingress-hosts-by-environment` のメッセージを確認（許可外 Definition・`dev-` 以外のホスト名等） |
+| `pj-production` で Config Sync ドリフト   | `pj-production` に `client.lifecycle.config.k8s.io/mutation: ignore` アノテーションが付いているか確認（§2.3）                                          |
+| 昇格済み Dev Namespace が UI から消せない | `wax100.io/promote=true` 保護が効いています。§5 のとおり `wax100-admin` からラベル解除または `kubectl delete ns <dev の Namespace>` を実行             |
