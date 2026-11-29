@@ -6,7 +6,7 @@
 #   velaux-store と vela-system も Config Sync 管理下 (app.kubernetes.io/managed-by=
 #   configmanagement.gke.io) にあるため、起動・データストア運用に必要な
 #   velaux-store の ConfigMap、vela-system の設定用 Secret CRUD、および
-#   vela-system の ConfigMap/velaux-rbac-cm・velaux-configuration (CREATE/UPDATE) のみ
+#   vela-system の ConfigMap/velaux-rbac-cm・velaux-configuration・vela-addon-registry (CREATE/UPDATE) のみ
 #   exclude で明示的に除外する（apiserver-lock Lease は対象 kinds 外）。
 # =============================================================================
 apiVersion: kyverno.io/v1
@@ -20,7 +20,7 @@ metadata:
       VelaUX (kubevela-ux) の ServiceAccount による Config Sync 管理下・本番（prod-*）・
       プラットフォーム Namespace への書き込みを拒否し（velaux-store ConfigMap・
       vela-system 設定用 Secret CRUD・vela-system/velaux-rbac-cm・
-      vela-system/velaux-configuration CREATE/UPDATE を除く）、UI の「新規作成」で
+      vela-system/velaux-configuration・vela-system/vela-addon-registry CREATE/UPDATE を除く）、UI の「新規作成」で
       作られる空の非保護 Dev Namespace に既定ラベル usage.oam.dev/runtime=target を自動付与する。
 spec:
   background: false
@@ -195,15 +195,18 @@ spec:
                 - CREATE
                 - UPDATE
                 - DELETE
-          # VelaUX OIDC グループ→プロジェクト/ロールマッピング (groupMappingService.Init / Update) および
-          # UI ブランディング/用語カスタマイズ (customisationService.Update) 用 ConfigMap。
-          # data キー制約 (groups のみ / 公式 7 キーのみ・binaryData 禁止) は VAP (velaux-cluster-boundary) でさらに強制する。
+          # VelaUX OIDC グループ→プロジェクト/ロールマッピング (groupMappingService.Init / Update)、
+          # UI ブランディング/用語カスタマイズ (customisationService.Update)、および
+          # アドオンレジストリ管理 (RegistryDataStore.AddRegistry / UpdateRegistry / DeleteRegistry) 用 ConfigMap。
+          # data キー制約 (groups / 公式 7 キー / registries のみ・binaryData 禁止・ラベル不変) は
+          # VAP (velaux-cluster-boundary) でさらに強制する。
           - resources:
               kinds:
                 - ConfigMap
               names:
                 - velaux-rbac-cm
                 - velaux-configuration
+                - vela-addon-registry
               namespaces:
                 - vela-system
               operations:

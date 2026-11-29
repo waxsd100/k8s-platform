@@ -84,9 +84,9 @@ rules:
       - patch
       - delete
   # VelaQL ビュー / ビルトインレポート / UI スキーマ / vela-addon-registry の参照
-  # （OIDC グループマッピング ConfigMap/velaux-rbac-cm および UI カスタマイズ
-  #   ConfigMap/velaux-configuration の CREATE/UPDATE は ClusterRole/velaux-minimal の
-  #   configmaps 権限＋VAP/Kyverno の専用例外で許可する）
+  # （OIDC グループマッピング ConfigMap/velaux-rbac-cm、UI カスタマイズ
+  #   ConfigMap/velaux-configuration、およびアドオンレジストリ ConfigMap/vela-addon-registry の
+  #   CREATE/UPDATE は ClusterRole/velaux-minimal の configmaps 権限＋VAP/Kyverno の専用例外で許可する）
   - apiGroups:
       - ""
     resources:
@@ -272,8 +272,9 @@ rules:
       - update
       - patch
       - delete
-  # クラスタ可視化 (VelaQL トポロジ・kstatus・ビルトインレポート・Pod 状態/ログ・イベント・クォータ・メトリクス; 読取専用)
-  # NOTE: secrets はクラスタ全体では一切付与せず、vela-system (Role/velaux-vela-system) と
+  # クラスタ可視化 (VelaQL トポロジ・kstatus・ビルトインレポート・Pod 状態/ログ・イベント・クォータ・メトリクス; クラスタ全体では読取専用)
+  # NOTE: secrets CRUD および Dev ワークロード運用操作 (Pod delete・Deployment/StatefulSet/DaemonSet/CronJob update・Job create/delete) は
+  #       クラスタ全体では一切付与せず、vela-system (Role/velaux-vela-system) と
   #       Dev Namespace (Kyverno 生成 RoleBinding/velaux-dev-secrets) に限定する。
   - apiGroups:
       - ""

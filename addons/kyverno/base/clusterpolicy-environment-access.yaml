@@ -312,7 +312,11 @@ spec:
               kind: User
               name: wax100-prod
 ---
-# Dev Namespace 限定で VelaUX (kubevela-ux) にアプリ用 Secret CRUD を付与する ClusterRole
+# Dev Namespace 限定で VelaUX (kubevela-ux) にアプリ用 Secret CRUD および
+# Argo CD 風ワークロード運用操作（Pod 再起動・Rollout 再起動・Scale・CronJob/Job 操作）を付与する ClusterRole。
+# ClusterRole/velaux-minimal 本体には一切のワークロード書込権限を持たせず、Kyverno が
+# usage.oam.dev/runtime=target の Dev Namespace にのみ RoleBinding/velaux-dev-secrets を生成するため、
+# prod-*・vela-system・infra 等では RBAC 層でも書込権限ゼロを維持できる。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -321,19 +325,32 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["update", "patch"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["update", "patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "delete"]
 ---
 # Dev Namespace (usage.oam.dev/runtime=target かつ Config Sync 管理外) にのみ
-# kubevela-ux 用の Secret CRUD RoleBinding を自動生成する（prod-* や infra の Secret 隔離は維持）
+# kubevela-ux 用の Secret CRUD・ワークロード運用 RoleBinding を自動生成する（prod-* や infra の隔離は維持）
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: velaux-dev-secrets-access
   annotations:
-    policies.kyverno.io/title: Grant VelaUX scoped Secret CRUD on Dev namespaces
+    policies.kyverno.io/title: Grant VelaUX scoped Secret CRUD and workload actions on Dev namespaces
     policies.kyverno.io/category: Multi-Tenancy
     policies.kyverno.io/description: >-
       Dev Namespace（usage.oam.dev/runtime=target）にのみ VelaUX（kubevela-ux）向けの
-      Secret CRUD RoleBinding を生成し、UI から Dev アプリの Secret 作成・選択を可能にする。
+      Secret CRUD およびワークロード運用操作（Pod 再起動・Rollout 再起動・Scale・CronJob/Job 操作）の
+      RoleBinding を生成する。
 spec:
   rules:
     - name: velaux-dev-namespace-secrets

@@ -354,6 +354,24 @@ patches:
         name: vela-core-http-deny
         namespace: vela-system
 
+  # (h) ConfigMap/vela-addon-registry:
+  #     初回作成は Config Sync (公式 KubeVela カタログ既定) が行い、その後の VelaUX UI
+  #     (RegistryDataStore.AddRegistry / UpdateRegistry / DeleteRegistry) による
+  #     レジストリ追加・更新・削除を Config Sync が差し戻さないよう mutation: ignore を付与する。
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: vela-addon-registry
+      namespace: vela-system
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: vela-addon-registry
+        namespace: vela-system
+        annotations:
+          client.lifecycle.config.k8s.io/mutation: ignore
+
 # イメージは digest で固定する。helmCharts の version を上げるときは、この images も同じ変更で更新する。
 images:
   - name: oamdev/vela-core
