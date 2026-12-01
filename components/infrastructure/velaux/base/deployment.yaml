@@ -42,7 +42,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: velaux-server
-          image: ghcr.io/waxsd100/velaux:main-ja@sha256:c26e81a64df51ba81d8c9364e15da28e78d5f7d5066894df66c0261b45f18411
+          image: ghcr.io/waxsd100/velaux:main-ja@sha256:44abebc77820dbbd7fd42797997d8a08a97b02df4536aa997a179b13ec09e994
           # NOTE: VelaUX の Dockerfile は Entrypoint: null / Cmd: ["server"] のため、
           #       args を渡す場合は実行バイナリ /app/velaux/server を command で明示する。
           command:
