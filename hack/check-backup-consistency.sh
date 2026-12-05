@@ -962,6 +962,7 @@ end
 # -----------------------------------------------------------------------------
 PG_EXT_CM = "addons/kyverno/base/configmap-postgres-extensions.yaml"
 DEV_PF_SCRIPT = "hack/dev-port-forward.sh"
+DEV_PF_PS1_SCRIPT = "hack/dev-port-forward.ps1"
 UTILITY_CRONJOBS = %w[
   backup-watchdog
   db-backup
@@ -1069,23 +1070,31 @@ else
   end
 end
 
-if !File.file?(DEV_PF_SCRIPT)
-  puts "NG: #{DEV_PF_SCRIPT} が見つかりません"
-  digest_err = true
-else
-  socat_imgs = File.read(DEV_PF_SCRIPT).scan(/^\s*image:\s*(\S+)/).flatten
-  if socat_imgs.empty?
-    puts "NG: #{DEV_PF_SCRIPT} から中継 Pod のイメージ行を読み取れません"
+socat_refs_by_script = {}
+[DEV_PF_SCRIPT, DEV_PF_PS1_SCRIPT].each do |pf_script|
+  if !File.file?(pf_script)
+    puts "NG: #{pf_script} が見つかりません"
     digest_err = true
   else
-    socat_imgs.each do |img|
-      checked_images += 1
-      next if canonical_image_ref(img)
-
-      puts "NG: #{DEV_PF_SCRIPT} のイメージに有効な @sha256: ダイジェストが付いていません: #{img.inspect}"
+    socat_imgs = File.read(pf_script).scan(/^\s*image:\s*(\S+)/).flatten
+    if socat_imgs.empty?
+      puts "NG: #{pf_script} から中継 Pod のイメージ行を読み取れません"
       digest_err = true
+    else
+      socat_refs_by_script[pf_script] = socat_imgs.uniq.sort
+      socat_imgs.each do |img|
+        checked_images += 1
+        next if canonical_image_ref(img)
+
+        puts "NG: #{pf_script} のイメージに有効な @sha256: ダイジェストが付いていません: #{img.inspect}"
+        digest_err = true
+      end
     end
   end
+end
+if socat_refs_by_script.size == 2 && socat_refs_by_script.values.uniq.size != 1
+  puts "NG: #{DEV_PF_SCRIPT} と #{DEV_PF_PS1_SCRIPT} の中継 Pod イメージが一致していません: #{socat_refs_by_script.inspect}"
+  digest_err = true
 end
 
 if digest_err
@@ -1220,6 +1229,7 @@ missing_parity_files = [
   PROMOTE_CRONJOB,
   TF_GKE,
   DEV_PF_SCRIPT,
+  DEV_PF_PS1_SCRIPT,
   MANIFEST_BACKUP_YAML,
   MANIFEST_BACKUP_SH
 ].uniq.reject { |f| File.file?(f) }
@@ -1273,11 +1283,15 @@ else
   pf_m = File.read(DEV_PF_SCRIPT).match(/case\s+"\$\{namespace\}"\s+in\s*\n(.*?)\)/m)
   pf_reserved = pf_m ? normalize_ns_patterns(pf_m[1].gsub(/\\\n/, " ").split("|")) : nil
 
+  pf_ps1_m = File.read(DEV_PF_PS1_SCRIPT).match(/\$ReservedNamespacePatterns\s*=\s*@\((.*?)\)/m)
+  pf_ps1_reserved = pf_ps1_m ? normalize_ns_patterns(pf_ps1_m[1].scan(/'([^']+)'/).flatten) : nil
+
   reserved_sources = {
     TF_GKE => tf_reserved,
     PROMOTE_RB => promote_reserved,
     PROMOTE_CRONJOB => cron_reserved,
-    DEV_PF_SCRIPT => pf_reserved
+    DEV_PF_SCRIPT => pf_reserved,
+    DEV_PF_PS1_SCRIPT => pf_ps1_reserved
   }
 
   if reserved_sources.values.any? { |v| v.nil? || v.empty? }
@@ -1285,7 +1299,7 @@ else
     reserved_sources.each { |file, vals| puts "  #{file}: #{vals.inspect}" }
     parity_err = true
   elsif reserved_sources.values.uniq.size != 1
-    puts "NG: 予約 Namespace 一覧が 4 か所で一致していません:"
+    puts "NG: 予約 Namespace 一覧が #{reserved_sources.size} か所で一致していません:"
     reserved_sources.each { |file, vals| puts "  #{file}: #{vals.inspect}" }
     parity_err = true
   else
