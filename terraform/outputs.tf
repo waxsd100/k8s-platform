@@ -27,3 +27,8 @@ output "app_build_images" {
   description = "Cloud Build トリガーでビルドされるアプリ別のイメージ URL（:latest または :sha-<commit> を付けて指定）"
   value       = { for k, _ in var.app_build_triggers : k => "${local.apps_registry_prefix}/${k}" }
 }
+
+output "app_velaux_webhook_secrets" {
+  description = "Dev 自動デプロイ有効アプリごとの VelaUX Webhook トークン登録先 Secret Manager 名"
+  value       = { for k, s in google_secret_manager_secret.app_velaux_webhook : k => s.secret_id }
+}

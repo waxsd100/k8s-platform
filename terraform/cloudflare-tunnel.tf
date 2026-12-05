@@ -45,6 +45,13 @@ locals {
       aud_tag   = [cloudflare_zero_trust_access_application.velaux[0].aud]
     }
   } : null
+  velaux_webhook_origin_request = local.velaux_webhook_access_enabled ? {
+    access = {
+      required  = true
+      team_name = var.cloudflare_access_team_name
+      aud_tag   = [cloudflare_zero_trust_access_application.velaux_webhook[0].aud]
+    }
+  } : null
   dashboard_origin_request = local.cloudflare_access_enabled ? {
     access = {
       required  = true
@@ -115,38 +122,50 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "main" {
   tunnel_id  = local.cloudflare_tunnel_id
 
   config = {
-    ingress = [
-      # 管理 UI（Cloudflare Access で保護される）
-      {
-        hostname       = var.velaux_hostname
-        service        = local.velaux_service
-        origin_request = local.velaux_origin_request
-      },
-      # Headlamp（Cloudflare Access で保護される）。ワイルドカードより前に置く
-      {
-        hostname       = var.dashboard_hostname
-        service        = local.headlamp_service
-        origin_request = local.dashboard_origin_request
-      },
-      # Backrest（Cloudflare Access で保護される）。ワイルドカードより前に置く
-      {
-        hostname       = var.backup_hostname
-        service        = local.backrest_service
-        origin_request = local.backup_origin_request
-      },
-      # アプリはすべて ingress-nginx へ。振り分けは Ingress リソースが行う。
-      # http_host_header は Host ヘッダを上書きする項目なので、省略すればクライアントの
-      # 元の Host ヘッダがそのまま渡る（空文字 "" を明示すると Cloudflare Provider v5 で
-      # apply 失敗やドリフトの原因になる）。
-      {
-        hostname = "*.${var.apps_domain}"
-        service  = local.nginx_service
-      },
-      # catch-all（Cloudflare Tunnel の設定上、末尾に service だけのルールが必須）
-      {
-        service = "http_status:404"
-      }
-    ]
+    ingress = concat(
+      # VelaUX Webhook（Cloud Build 用 Service Token のみ許可。ドットや追加スラッシュを拒否し、
+      # ルートの VelaUX UI 用 Access AUD と明確に分離する）
+      local.velaux_webhook_access_enabled ? [
+        {
+          hostname       = var.velaux_hostname
+          path           = "^/api/v1/webhook/[A-Za-z0-9_-]+$"
+          service        = local.velaux_service
+          origin_request = local.velaux_webhook_origin_request
+        }
+      ] : [],
+      [
+        # 管理 UI（Cloudflare Access で保護される）
+        {
+          hostname       = var.velaux_hostname
+          service        = local.velaux_service
+          origin_request = local.velaux_origin_request
+        },
+        # Headlamp（Cloudflare Access で保護される）。ワイルドカードより前に置く
+        {
+          hostname       = var.dashboard_hostname
+          service        = local.headlamp_service
+          origin_request = local.dashboard_origin_request
+        },
+        # Backrest（Cloudflare Access で保護される）。ワイルドカードより前に置く
+        {
+          hostname       = var.backup_hostname
+          service        = local.backrest_service
+          origin_request = local.backup_origin_request
+        },
+        # アプリはすべて ingress-nginx へ。振り分けは Ingress リソースが行う。
+        # http_host_header は Host ヘッダを上書きする項目なので、省略すればクライアントの
+        # 元の Host ヘッダがそのまま渡る（空文字 "" を明示すると Cloudflare Provider v5 で
+        # apply 失敗やドリフトの原因になる）。
+        {
+          hostname = "*.${var.apps_domain}"
+          service  = local.nginx_service
+        },
+        # catch-all（Cloudflare Tunnel の設定上、末尾に service だけのルールが必須）
+        {
+          service = "http_status:404"
+        }
+      ]
+    )
   }
 }
 
