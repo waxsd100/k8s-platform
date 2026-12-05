@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-  dev のアプリ（gVisor で動く）に Windows PowerShell から kubectl port-forward する。
+  Port-forward to a dev Service running in GKE Sandbox (gVisor) from Windows PowerShell.
 
 .DESCRIPTION
-  GKE Sandbox（gVisor）の Pod には直接 kubectl port-forward できないため、
-  Namespace dev-access に gVisor 無しの中継 Pod（socat）を一時的に作成して転送する。
-  Ctrl-C で終了すると中継 Pod は自動で削除される（最大 8 時間で自動停止）。
-
-  手元:<LocalPort> -> dev-access の中継 Pod:10000 -> <Namespace> の <Target>:<Port>
-  本番（prod-*）や保護されたプラットフォーム Namespace には接続できない。
+  GKE Sandbox (gVisor) Pods cannot be port-forwarded directly.
+  This script creates a temporary non-gVisor socat relay Pod in the dev-access Namespace
+  and forwards traffic:
+    127.0.0.1:<LocalPort> -> dev-access relay Pod:10000 -> <Namespace>/<Target>:<Port>
+  Press Ctrl-C to stop; the relay Pod is deleted automatically (or expires after 8 hours).
+  Production (prod-*) and protected platform Namespaces are blocked.
 
 .EXAMPLE
   .\hack\dev-port-forward.ps1 dev-robopolice robopolice-postgres 5432
@@ -38,6 +38,11 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Exit-WithError([string]$Message) {
+  [Console]::Error.WriteLine("ERROR: $Message")
+  exit 1
+}
+
 if ($LocalPort -eq 0) {
   $LocalPort = $Port
 }
@@ -49,8 +54,7 @@ $ReservedNamespacePatterns = @(
 
 foreach ($pattern in $ReservedNamespacePatterns) {
   if ($Namespace -like $pattern) {
-    Write-Error "Namespace '$Namespace' には dev-port-forward.ps1 で接続できません（dev 対象外・NetworkPolicy で遮断されています）"
-    exit 1
+    Exit-WithError "Namespace '$Namespace' is blocked (non-dev or protected by NetworkPolicy)."
   }
 }
 
@@ -63,68 +67,57 @@ function Test-ValidPort([int]$Value) {
 }
 
 if (-not (Test-DnsLabel $Namespace)) {
-  Write-Error "NAMESPACE が不正です（DNS-1123 ラベル形式で指定してください）: $Namespace"
-  exit 1
+  Exit-WithError "Invalid NAMESPACE (must be a DNS-1123 label): $Namespace"
 }
 
 if (-not (Test-DnsLabel $Target)) {
-  Write-Error "TARGET が不正です（DNS-1123 ラベル形式で指定してください）: $Target"
-  exit 1
+  Exit-WithError "Invalid TARGET (must be a DNS-1123 label): $Target"
 }
 
 if (-not (Test-ValidPort $Port)) {
-  Write-Error "PORT が不正です（1〜65535 の整数で指定してください）: $Port"
-  exit 1
+  Exit-WithError "Invalid PORT (must be 1..65535): $Port"
 }
 
 if (-not (Test-ValidPort $LocalPort)) {
-  Write-Error "LOCAL_PORT が不正です（1〜65535 の整数で指定してください）: $LocalPort"
-  exit 1
+  Exit-WithError "Invalid LOCAL_PORT (must be 1..65535): $LocalPort"
 }
 
 if (-not (Get-Command kubectl -ErrorAction SilentlyContinue)) {
-  Write-Error 'kubectl が見つかりません。PATH に kubectl を追加してください。'
-  exit 1
+  Exit-WithError 'kubectl not found in PATH.'
 }
 
 $KubectlBaseArgs = @()
 if (-not [string]::IsNullOrEmpty($Context)) {
   if ($Context.StartsWith('-') -or $Context -match '[\s\p{C}]') {
-    Write-Error "KUBECTL_CONTEXT が不正です: $Context"
-    exit 1
+    Exit-WithError "Invalid KUBECTL_CONTEXT: $Context"
   }
   $KubectlBaseArgs += "--context=$Context"
 }
 
 $RelayNamespace = 'dev-access'
 
-# 宛先 Namespace・ラベル・Service の存在確認
-$nsLabel = & kubectl @KubectlBaseArgs get namespace $Namespace -o "jsonpath={.metadata.labels.usage\.oam\.dev/runtime}"
+# Verify target Namespace labels and Service before creating the relay Pod
+$nsLabel = & kubectl @KubectlBaseArgs get namespace $Namespace -o 'jsonpath={.metadata.labels.usage\.oam\.dev/runtime}'
 if ($LASTEXITCODE -ne 0) {
-  Write-Error "Namespace '$Namespace' の取得に失敗しました（存在しないかアクセス権限がありません）"
-  exit 1
+  Exit-WithError "Failed to get Namespace '$Namespace' (not found or permission denied)."
 }
 
-$managedBy = & kubectl @KubectlBaseArgs get namespace $Namespace -o "jsonpath={.metadata.labels.app\.kubernetes\.io/managed-by}"
+$managedBy = & kubectl @KubectlBaseArgs get namespace $Namespace -o 'jsonpath={.metadata.labels.app\.kubernetes\.io/managed-by}'
 if ($LASTEXITCODE -ne 0) {
-  Write-Error "Namespace '$Namespace' の管理ラベル取得に失敗しました"
-  exit 1
+  Exit-WithError "Failed to read management label of Namespace '$Namespace'."
 }
 
 if ($managedBy -eq 'configmanagement.gke.io') {
-  Write-Error "Namespace '$Namespace' は Config Sync 管理下のため接続できません（dev-access/egress-restrict で遮断されます）"
-  exit 1
+  Exit-WithError "Namespace '$Namespace' is managed by Config Sync and blocked by dev-access/egress-restrict."
 }
 
 if ($nsLabel -ne 'target') {
-  Write-Error "Namespace '$Namespace' にラベル usage.oam.dev/runtime=target が無いため接続できません（dev-access/egress-restrict で遮断されます）"
-  exit 1
+  Exit-WithError "Namespace '$Namespace' lacks label usage.oam.dev/runtime=target (blocked by dev-access/egress-restrict)."
 }
 
 & kubectl @KubectlBaseArgs get service -n $Namespace $Target | Out-Null
 if ($LASTEXITCODE -ne 0) {
-  Write-Error "Service '$Namespace/$Target' が見つかりません"
-  exit 1
+  Exit-WithError "Service '$Namespace/$Target' not found."
 }
 
 $podSuffix = ([guid]::NewGuid().ToString('N')).Substring(0, 12)
@@ -171,27 +164,27 @@ $podCreated = $false
 try {
   $manifest | & kubectl @KubectlBaseArgs create -f - | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    throw "中継 Pod '$RelayNamespace/$pod' の作成に失敗しました"
+    throw "Failed to create relay Pod '$RelayNamespace/$pod'."
   }
   $podCreated = $true
 
   $runtime = & kubectl @KubectlBaseArgs get pod -n $RelayNamespace $pod -o 'jsonpath={.spec.runtimeClassName}'
   if (-not [string]::IsNullOrEmpty($runtime)) {
-    throw "中継 Pod が $runtime で作られました（port-forward できません）。$RelayNamespace にラベル usage.oam.dev/runtime が付いていないか確認してください"
+    throw "Relay Pod was scheduled with runtime '$runtime' (cannot port-forward). Check labels on '$RelayNamespace'."
   }
 
   & kubectl @KubectlBaseArgs wait --for=condition=Ready -n $RelayNamespace "pod/$pod" --timeout=180s | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    throw "中継 Pod '$RelayNamespace/$pod' が Ready になりませんでした"
+    throw "Relay Pod '$RelayNamespace/$pod' did not become Ready in time."
   }
 
-  Write-Host "127.0.0.1:$LocalPort -> ${Namespace}/${Target}:${Port}（Ctrl-C で終了し、中継 Pod を消します）"
+  Write-Host "127.0.0.1:$LocalPort -> ${Namespace}/${Target}:${Port} (Press Ctrl-C to stop and delete relay Pod)"
   & kubectl @KubectlBaseArgs port-forward --address 127.0.0.1 -n $RelayNamespace "pod/$pod" "${LocalPort}:10000"
 } finally {
   if ($podCreated) {
     & kubectl @KubectlBaseArgs delete pod -n $RelayNamespace $pod --ignore-not-found --wait=false | Out-Null
     if ($LASTEXITCODE -ne 0) {
-      Write-Warning "中継 Pod '$RelayNamespace/$pod' の削除に失敗しました。手動で削除してください: kubectl delete pod -n $RelayNamespace $pod"
+      Write-Warning "Failed to delete relay Pod '$RelayNamespace/$pod'. Delete it manually: kubectl delete pod -n $RelayNamespace $pod"
     }
   }
 }
