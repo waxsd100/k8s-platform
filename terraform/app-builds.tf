@@ -7,7 +7,9 @@
 # セキュリティ分離:
 #   - プラットフォーム用 config-sync-repo（gitops.tf）とは別リポジトリ・別 SA にする。
 #   - app-builder-sa に付与するのは apps リポジトリ限定の artifactregistry.writer、
-#     logging.logWriter、cloudbuild.readTokenAccessor のみ（roles/cloudbuild.builds.builder は付けない）。
+#     logging.logWriter、cloudbuild.readTokenAccessor、および Dev 自動デプロイ有効時の
+#     Webhook 用 Secret（velaux-webhook-*）限定の secretmanager.secretAccessor のみ
+#     （roles/cloudbuild.builds.builder は付けない）。
 #   - GKE ノード SA（gke-node）は iam.tf で roles/artifactregistry.reader を持つため、
 #     Private リポジトリからビルドしたイメージも imagePullSecrets 不要で pull できる。
 #   - Kyverno の artifact-registry-mirror（clusterpolicy-registry-mirror.yaml）は
@@ -17,6 +19,94 @@
 
 locals {
   apps_registry_prefix = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.apps.repository_id}"
+
+  # Cloud Build の notify-velaux ステップで実行する Python スクリプト。
+  # NOTE: Cloud Build のインライン step.args は `$VAR` を置換対象とみなすため、
+  #       このスクリプト内には `$` を一切含めないこと（環境変数は os.environ で参照する）。
+  velaux_webhook_notify_script = <<-PY
+    import json
+    import os
+    import re
+    import subprocess
+    import sys
+    import urllib.error
+    import urllib.request
+
+    secret_name = os.environ["VELAUX_WEBHOOK_SECRET"]
+    project_id = os.environ["PROJECT_ID"]
+    hostname = os.environ["VELAUX_HOSTNAME"]
+    image_ref = os.environ["IMAGE_REF"]
+    components = [c.strip() for c in os.environ["AUTO_DEPLOY_COMPONENTS"].split(",") if c.strip()]
+
+    res = subprocess.run(
+        ["gcloud", "secrets", "versions", "access", "latest", "--secret", secret_name, "--project", project_id],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or "").strip()
+        if any(k in err for k in ("NOT_FOUND", "not found", "no versions", "DESTROYED", "DISABLED")):
+            print(f"INFO: Secret '{secret_name}' has no enabled version yet; skipping VelaUX auto-deploy.")
+            sys.exit(0)
+        print(f"ERROR: Failed to read secret '{secret_name}': {err}", file=sys.stderr)
+        sys.exit(1)
+
+    raw_token = res.stdout.strip()
+    prefix = f"https://{hostname}/api/v1/webhook/"
+    if raw_token.startswith(prefix):
+        token = raw_token[len(prefix):]
+    else:
+        token = raw_token
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+        print(
+            f"ERROR: Secret '{secret_name}' does not contain a valid VelaUX webhook token (or https://{hostname}/api/v1/webhook/<token>).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    payload = {
+        "action": "execute",
+        "upgrade": {comp: {"image": image_ref} for comp in components},
+        "codeInfo": {
+            "commit": os.environ.get("COMMIT_SHA", ""),
+            "branch": os.environ.get("BRANCH_NAME", ""),
+            "user": "cloud-build",
+        },
+    }
+
+    req = urllib.request.Request(
+        url=f"{prefix}{token}",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "CF-Access-Client-Id": os.environ["CF_ACCESS_CLIENT_ID"].strip(),
+            "CF-Access-Client-Secret": os.environ["CF_ACCESS_CLIENT_SECRET"].strip(),
+            "User-Agent": "cloud-build-velaux-webhook/1.0",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            print(f"VelaUX webhook accepted (HTTP {resp.status}) for components {components} -> {image_ref}")
+            try:
+                data = json.loads(body)
+                rev = (data.get("applicationRevision") or {}).get("version") or data.get("version")
+                wf = (data.get("workflowRecord") or {}).get("name")
+                if rev or wf:
+                    print(f"Triggered revision={rev} workflowRecord={wf}")
+            except Exception:
+                pass
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")[:500]
+        print(f"ERROR: VelaUX webhook returned HTTP {e.code}: {body}", file=sys.stderr)
+        sys.exit(1)
+    except urllib.error.URLError as e:
+        print(f"ERROR: Failed to reach VelaUX webhook host {hostname}: {e.reason}", file=sys.stderr)
+        sys.exit(1)
+  PY
 }
 
 resource "google_artifact_registry_repository" "apps" {
@@ -91,6 +181,102 @@ resource "google_project_iam_member" "app_builder_repo_token_reader" {
 }
 
 # =============================================================================
+# Dev 自動デプロイ用 Secret Manager（app-builder-sa 限定、ESO からは読めない）
+#
+# - velaux-webhook-cf-client-id / velaux-webhook-cf-client-secret:
+#     cloudflare-access.tf が作成した Service Token を Terraform が自動投入する。
+# - velaux-webhook-<app>:
+#     各アプリの VelaUX Webhook トリガーのトークンを格納する「器」。
+#     VelaUX UI（トリガー一覧）から取得したトークンを 1 度だけ手動登録する。
+#     未登録のあいだは notify-velaux ステップが安全にスキップするためビルド自体は失敗しない。
+# =============================================================================
+resource "google_secret_manager_secret" "velaux_webhook_cf_client_id" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  secret_id = "velaux-webhook-cf-client-id"
+  replication {
+    user_managed {
+      replicas {
+        location = var.region
+      }
+    }
+  }
+
+  depends_on = [google_project_service.enabled_apis]
+}
+
+resource "google_secret_manager_secret_version" "velaux_webhook_cf_client_id" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  secret      = google_secret_manager_secret.velaux_webhook_cf_client_id[0].id
+  secret_data = cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].client_id
+}
+
+resource "google_secret_manager_secret_iam_member" "app_builder_cf_client_id" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.velaux_webhook_cf_client_id[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
+}
+
+resource "google_secret_manager_secret" "velaux_webhook_cf_client_secret" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  secret_id = "velaux-webhook-cf-client-secret"
+  replication {
+    user_managed {
+      replicas {
+        location = var.region
+      }
+    }
+  }
+
+  depends_on = [google_project_service.enabled_apis]
+}
+
+resource "google_secret_manager_secret_version" "velaux_webhook_cf_client_secret" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  secret      = google_secret_manager_secret.velaux_webhook_cf_client_secret[0].id
+  secret_data = cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].client_secret
+}
+
+resource "google_secret_manager_secret_iam_member" "app_builder_cf_client_secret" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.velaux_webhook_cf_client_secret[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
+}
+
+resource "google_secret_manager_secret" "app_velaux_webhook" {
+  for_each = local.velaux_webhook_apps
+
+  secret_id = "velaux-webhook-${each.key}"
+  replication {
+    user_managed {
+      replicas {
+        location = var.region
+      }
+    }
+  }
+
+  depends_on = [google_project_service.enabled_apis]
+}
+
+resource "google_secret_manager_secret_iam_member" "app_builder_velaux_webhook" {
+  for_each = local.velaux_webhook_apps
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.app_velaux_webhook[each.key].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
+}
+
+# =============================================================================
 # アプリ用 Cloud Build 第 2 世代リポジトリリンクとトリガー
 #
 # 前提: 既存の Cloud Build 第 2 世代 GitHub 接続（var.github_account_name）に紐付く
@@ -162,6 +348,64 @@ resource "google_cloudbuild_trigger" "app_build" {
         ]
       }
 
+      # Webhook 通知より先に Artifact Registry へ push 完了させておく
+      # （build.images の自動 push は全 step 終了後に走るため、通知後にイメージ未存在になるのを防ぐ）
+      dynamic "step" {
+        for_each = local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0 ? [1] : []
+        content {
+          id   = "push-sha"
+          name = "gcr.io/cloud-builders/docker"
+          args = ["push", "${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA"]
+        }
+      }
+
+      dynamic "step" {
+        for_each = local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0 ? [1] : []
+        content {
+          id   = "push-latest"
+          name = "gcr.io/cloud-builders/docker"
+          args = ["push", "${local.apps_registry_prefix}/${each.key}:latest"]
+        }
+      }
+
+      # VelaUX の custom Webhook を叩き、対象コンポーネントのイメージを :sha-$COMMIT_SHA へ更新して Dev を自動再デプロイする
+      dynamic "step" {
+        for_each = local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0 ? [1] : []
+        content {
+          id         = "notify-velaux"
+          name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+          entrypoint = "python3"
+          secret_env = [
+            "CF_ACCESS_CLIENT_ID",
+            "CF_ACCESS_CLIENT_SECRET",
+          ]
+          env = [
+            "VELAUX_HOSTNAME=${var.velaux_hostname}",
+            "VELAUX_WEBHOOK_SECRET=velaux-webhook-${each.key}",
+            "AUTO_DEPLOY_COMPONENTS=${join(",", each.value.auto_deploy_components)}",
+            "IMAGE_REF=${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA",
+            "COMMIT_SHA=$COMMIT_SHA",
+            "BRANCH_NAME=$BRANCH_NAME",
+            "PROJECT_ID=$PROJECT_ID",
+          ]
+          args = ["-c", local.velaux_webhook_notify_script]
+        }
+      }
+
+      dynamic "available_secrets" {
+        for_each = local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0 ? [1] : []
+        content {
+          secret_manager {
+            env          = "CF_ACCESS_CLIENT_ID"
+            version_name = "${google_secret_manager_secret.velaux_webhook_cf_client_id[0].id}/versions/latest"
+          }
+          secret_manager {
+            env          = "CF_ACCESS_CLIENT_SECRET"
+            version_name = "${google_secret_manager_secret.velaux_webhook_cf_client_secret[0].id}/versions/latest"
+          }
+        }
+      }
+
       # Cloud Build が両タグを Artifact Registry (apps) へ push し、ダイジェストをビルド結果に記録する
       images = [
         "${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA",
@@ -179,5 +423,10 @@ resource "google_cloudbuild_trigger" "app_build" {
     google_artifact_registry_repository_iam_member.app_builder_ar_writer,
     google_project_iam_member.app_builder_log_writer,
     google_project_iam_member.app_builder_repo_token_reader,
+    google_secret_manager_secret_version.velaux_webhook_cf_client_id,
+    google_secret_manager_secret_version.velaux_webhook_cf_client_secret,
+    google_secret_manager_secret_iam_member.app_builder_cf_client_id,
+    google_secret_manager_secret_iam_member.app_builder_cf_client_secret,
+    google_secret_manager_secret_iam_member.app_builder_velaux_webhook,
   ]
 }

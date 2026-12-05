@@ -10,7 +10,7 @@
 #   - var.platform_admin_emails が1件以上
 #   - var.cloudflare_access_team_name が設定されている
 #   - Secret Manager の cloudflare-api-token に版が登録済み
-#     （必要な権限: Access: Apps and Policies Read/Write）
+#     （必要な権限: Access: Apps and Policies Read/Write、Zero Trust Edit または Access: Service Tokens Write）
 # いずれかが欠けている場合、このファイルのリソースは作られない。
 # =============================================================================
 
@@ -19,6 +19,17 @@ locals {
     local.cloudflare_enabled &&
     length(var.platform_admin_emails) > 0 &&
     var.cloudflare_access_team_name != ""
+  )
+
+  # Dev 自動デプロイ（VelaUX Webhook 通知）を有効にするアプリの一覧
+  velaux_webhook_apps = {
+    for k, v in var.app_build_triggers : k => v
+    if length(v.auto_deploy_components) > 0
+  }
+
+  velaux_webhook_access_enabled = (
+    local.cloudflare_access_enabled &&
+    length(local.velaux_webhook_apps) > 0
   )
 }
 
@@ -63,6 +74,57 @@ resource "cloudflare_zero_trust_access_application" "velaux" {
 
   policies = [{
     id         = cloudflare_zero_trust_access_policy.platform_admins[0].id
+    precedence = 1
+  }]
+}
+
+# Cloud Build（app-builder-sa）が VelaUX の Webhook エンドポイント（/api/v1/webhook/*）だけを
+# 呼び出すための専用 Service Token。ルートの VelaUX UI（vela.wax100.io）のポリシーには含めないため、
+# 仮にこのトークンが漏洩しても VelaUX UI や管理 API へは到達できない。
+resource "cloudflare_zero_trust_access_service_token" "cloudbuild_velaux_webhook" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  account_id = var.cloudflare_account_id
+  name       = "cloudbuild-velaux-webhook"
+  duration   = "forever"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "cloudflare_zero_trust_access_policy" "cloudbuild_velaux_webhook" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  account_id = var.cloudflare_account_id
+  name       = "cloudbuild-velaux-webhook"
+  decision   = "non_identity"
+
+  include = [{
+    service_token = {
+      token_id = cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].id
+    }
+  }]
+}
+
+resource "cloudflare_zero_trust_access_application" "velaux_webhook" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  account_id = var.cloudflare_account_id
+  name       = "VelaUX Webhook"
+  type       = "self_hosted"
+
+  destinations = [{
+    type = "public"
+    uri  = "${var.velaux_hostname}/api/v1/webhook/*"
+  }]
+
+  # 認証失敗時にログイン HTML への 302 ではなく 401 を返し、Cloud Build ログで原因を明確にする
+  service_auth_401_redirect = true
+  session_duration          = "24h"
+
+  policies = [{
+    id         = cloudflare_zero_trust_access_policy.cloudbuild_velaux_webhook[0].id
     precedence = 1
   }]
 }

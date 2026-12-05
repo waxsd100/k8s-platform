@@ -307,20 +307,22 @@ variable "github_repo_platform" {
 
 variable "app_build_triggers" {
   type = map(object({
-    github_owner        = optional(string)
-    github_repo         = string
-    branch              = optional(string, "main")
-    dockerfile          = optional(string, "Dockerfile")
-    context             = optional(string, ".")
-    cloudbuild_filename = optional(string)
-    build_timeout       = optional(string, "1200s")
-    disabled            = optional(bool, false)
+    github_owner           = optional(string)
+    github_repo            = string
+    branch                 = optional(string, "main")
+    dockerfile             = optional(string, "Dockerfile")
+    context                = optional(string, ".")
+    cloudbuild_filename    = optional(string)
+    build_timeout          = optional(string, "1200s")
+    disabled               = optional(bool, false)
+    auto_deploy_components = optional(list(string), [])
   }))
-  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). Private repositories can be configured in gitignored terraform.tfvars."
+  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). Setting auto_deploy_components calls the VelaUX custom webhook after image push to update those components to :sha-$COMMIT_SHA and redeploy Dev. Private repositories can be configured in gitignored terraform.tfvars."
   default = {
     robopolice = {
-      github_repo = "RoboPolice"
-      branch      = "master"
+      github_repo            = "RoboPolice"
+      branch                 = "master"
+      auto_deploy_components = ["robopolice-app"]
     }
   }
 
@@ -352,5 +354,17 @@ variable "app_build_triggers" {
       can(regex("^[1-9][0-9]*s$", v.build_timeout))
     ])
     error_message = "app_build_triggers の dockerfile / context / cloudbuild_filename は空白や親ディレクトリ参照を含まない相対パス、build_timeout は 1200s のような秒指定にしてください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for _, v in var.app_build_triggers :
+      length(v.auto_deploy_components) == length(distinct(v.auto_deploy_components)) &&
+      alltrue([
+        for c in v.auto_deploy_components :
+        can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", c))
+      ])
+    ])
+    error_message = "app_build_triggers の auto_deploy_components には重複のない英小文字・数字・ハイフン（1〜63 文字）の VelaUX コンポーネント名を指定してください。"
   }
 }

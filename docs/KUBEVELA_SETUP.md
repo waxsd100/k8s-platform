@@ -76,13 +76,14 @@ components/infrastructure/vela-promote/base/
 
 Terraform（`terraform/cloudflare-tunnel.tf`・`terraform/cloudflare-access.tf`）が作成するルーティングは次のとおりです。
 
-| hostname              | 転送先                                                       | アクセス制御                                         |
-| :-------------------- | :----------------------------------------------------------- | :--------------------------------------------------- |
-| `vela.wax100.io`      | `http://velaux-server.vela-system.svc.cluster.local:8000`    | Cloudflare Access + `origin_request.access` JWT 検証 |
-| `dashboard.wax100.io` | `http://headlamp.headlamp.svc.cluster.local:80`              | 同上                                                 |
-| `backup.wax100.io`    | `http://backrest.infra.svc.cluster.local:9898`               | 同上                                                 |
-| `*.wax100.io`         | `http://ingress-nginx-controller.infra.svc.cluster.local:80` | アプリ次第                                           |
-| （その他）            | `http_status:404`                                            | なし                                                 |
+| hostname                          | 転送先                                                       | アクセス制御                                                                          |
+| :-------------------------------- | :----------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| `vela.wax100.io/api/v1/webhook/*` | `http://velaux-server.vela-system.svc.cluster.local:8000`    | Cloudflare Access（Cloud Build 専用 Service Token）+ `origin_request.access` JWT 検証 |
+| `vela.wax100.io`                  | `http://velaux-server.vela-system.svc.cluster.local:8000`    | Cloudflare Access（管理者メール許可リスト）+ `origin_request.access` JWT 検証         |
+| `dashboard.wax100.io`             | `http://headlamp.headlamp.svc.cluster.local:80`              | 同上                                                                                  |
+| `backup.wax100.io`                | `http://backrest.infra.svc.cluster.local:9898`               | 同上                                                                                  |
+| `*.wax100.io`                     | `http://ingress-nginx-controller.infra.svc.cluster.local:80` | アプリ次第                                                                            |
+| （その他）                        | `http_status:404`                                            | なし                                                                                  |
 
 公開 URL は `terraform output velaux_url` で確認できます。ホスト名を変更する場合は `terraform/variables.tf` の `velaux_hostname`（既定 `vela.wax100.io`）を変更します。
 
@@ -129,6 +130,15 @@ kubectl get componentdefinitions -n vela-system
    - アプリ用 DB / キャッシュ / キュー / 検索 / ストレージはコンポーネント画面の **「サービスをクイック追加」** から **12 種**（PostgreSQL 18 / MySQL 8.0 / MariaDB 11 / MongoDB 8 / Redis 7・8 / Valkey 8 / NATS 2 / RabbitMQ 4 / Meilisearch / Qdrant / RustFS (S3) / Mailpit）をカテゴリ絞り込み・検索で個別に 1 クリック追加できます（パスワード・API キー用 Secret・`standard-rwo` PVC・内部 Service を自動構成）。PostgreSQL 18 の **19 種の拡張**（`vector` / `vectorscale` / `pg_bigm` / `postgis` 等）＋`pg_stat_statements` に加え、MySQL 8.0（`ngram` / `mysql_clone` 等 9 種）・MariaDB 11（`server_audit` / `query_response_time` 等 8 種＋標準 VECTOR）・Redis 8 Modules Pack・Valkey Bundle・MongoDB 8（Replica Set `rs0` 等）・RabbitMQ 4（Stream / MQTT / STOMP / Shovel 等 7 種）・Meilisearch・NATS 2（JetStream 等）の **計 9 サービス** で拡張・プラグインを選択でき、**作成後も** コンポーネント一覧の「PG 拡張」/「拡張機能」や編集画面の「拡張を追加・編集」からいつでも追加・変更できます。アプリコンポーネント編集時の **「環境変数を自動入力」** バーで同一アプリ内の各サービス接続変数（`PG*` / `MYSQL_*` / `MONGO_*` / `REDIS_*` / `NATS_*` / `RABBITMQ_*` / `MEILI_*` / `QDRANT_*` / `S3_*` / `SMTP_*`）や環境 Secret の全キーをワンクリックで流し込めるほか、**「`${{...}}` 参照 / `.env` 入力」**（および YAML 直接記述）で `REDIS_PASSWORD="${{Redis.REDIS_PASSWORD}}"`・`BOT_TOKEN="${{Secret.<secret名>.BOT_TOKEN}}"` のような Railway 風参照変数を Kubernetes の `secretKeyRef`／`$(VAR)` へ安全に自動変換できます（PostgreSQL 拡張の詳細は [GKE_SETUP_GUIDE.md](GKE_SETUP_GUIDE.md) の §8.8）。
 3. **Dev の外部公開**: 外からアクセスしたい場合のみ、`gateway`（または `ingress-1-20`）トレイトで **`dev-<app>.wax100.io`** を指定します。`wax100.io` の 1 階層下かつ `dev-` 接頭辞が必須で、本番ホスト名や多段サブドメインは `ingress-hosts-by-environment` が拒否します。
 4. **機密情報の扱い（`kubectl` 不要）**: パスワードや API キーは **VelaUX UI から直接** Dev Namespace の Kubernetes Secret を作成できます（左メニュー **「環境一覧」→ 南京錠アイコン（シークレット）**、または **アプリケーション → 対象環境 →「シークレット」タブ**。PostgreSQL / MySQL / MariaDB / MongoDB / Redis / Valkey / RabbitMQ / Meilisearch / Qdrant / RustFS (S3) プリセット・32文字ランダム生成・GitHub `.env.example` からのキー自動取得・`.env` 一括貼り付け・未作成 `secretKeyRef` の自動検出に対応）。作成された値は書き込み専用で保存後に UI/API へ再表示されず、本番・保護 Namespace では自動的に読取専用になります。Component 側からは `env` の `valueFrom.secretKeyRef` や `storage.secret` で参照してください（環境変数や ConfigMap へ平文直書きすると、本番昇格時に `vela-promote` の機密スキャナが検知して昇格を停止します）。
+5. **GitHub push 時の Dev 自動再デプロイ（Cloud Build → VelaUX Webhook）**: `terraform/variables.tf`（または `terraform/terraform.tfvars`）の `app_build_triggers.<app>.auto_deploy_components` に VelaUX のコンポーネント名（例: `["robopolice-app"]`）を指定して `terraform apply` すると、Cloud Build がイメージを `:sha-$COMMIT_SHA` として push した直後に VelaUX の `custom` Webhook を自動で呼び出し、Dev 環境へ即座にローリング更新します。
+   - 初回のみ、VelaUX の対象アプリ → **「トリガー」** 画面に表示されている既定トリガー（`<app>-default`、種別 `custom`）の Webhook URL（または末尾のトークン）をコピーし、Secret Manager の `velaux-webhook-<app>` へ 1 度だけ登録してください（[GKE_SETUP_GUIDE.md](GKE_SETUP_GUIDE.md) §3 の `Add-SecretVersion` を使用）。
+
+     ```powershell
+     Add-SecretVersion velaux-webhook-robopolice
+     ```
+
+   - Cloudflare Access の Service Token（`velaux-webhook-cf-client-id` / `velaux-webhook-cf-client-secret`）と `/api/v1/webhook/*` 限定の Access ポリシーは `terraform apply` が自動で作成・設定します。
+   - `velaux-webhook-<app>` が未登録のあいだは `notify-velaux` ステップが安全にスキップされるため、イメージビルド自体は失敗しません。
 
 ## 4. 本番への昇格と VelaUX での本番可視化（GitOps Read-Only）
 
