@@ -1,0 +1,20 @@
+# cloudflared は *.wax100.io をまとめて ingress-nginx に流している。
+# このリソースがあるだけで https://robopolice.wax100.io が生える。
+# Cloudflare 側の設定も DNS レコードの追加も不要。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: robopolice
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: robopolice.wax100.io
+      http:
+        paths:
+          - path: "/"
+            pathType: Prefix
+            backend:
+              service:
+                name: robopolice-app
+                port:
+                  number: 80
