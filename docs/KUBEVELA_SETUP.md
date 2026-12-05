@@ -182,8 +182,15 @@ API サーバー組み込み VAP `velaux-cluster-boundary` および Kyverno `ve
 - **gVisor 環境の Dev への port-forward**: gVisor の Pod には直接 `kubectl port-forward` できないため、`dev-access` の中継 Pod を使うスクリプトを利用します。
 
   ```bash
+  # macOS / Linux / Git Bash / WSL
   bash hack/dev-port-forward.sh <dev の Namespace> <Service> <ポート> [ローカルポート]
   # 例: bash hack/dev-port-forward.sh dev-myapp postgres 5432
+  ```
+
+  ```powershell
+  # Windows PowerShell
+  .\hack\dev-port-forward.ps1 <dev の Namespace> <Service> <ポート> [ローカルポート]
+  # 例: .\hack\dev-port-forward.ps1 dev-myapp postgres 5432 -Context wax100-dev
   ```
 
 - **kubectl コンテキストの使い分け**: `bash hack/kubectl-contexts.sh` を実行すると `wax100-dev` / `wax100-prod` / `wax100-admin` の 3 コンテキストを作成できます。
