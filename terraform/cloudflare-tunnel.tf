@@ -66,6 +66,34 @@ locals {
       aud_tag   = [cloudflare_zero_trust_access_application.backup[0].aud]
     }
   } : null
+
+  # Cloudflare Access 保護対象アプリのトンネルルール（*.apps_domain より前に配置）。
+  # bypass_paths は完全一致（^/path$）のみ Access 検証なしで ingress-nginx へ流し、
+  # 同一ホストのその他すべてのパスは cloudflared 側でも Access JWT（aud_tag）を強制検証する。
+  protected_app_ingress_rules = flatten([
+    for k in sort(keys(local.protected_apps)) : concat(
+      [
+        for p in local.protected_apps[k].bypass_paths : {
+          hostname = local.protected_apps[k].hostname
+          path     = "^${p}$"
+          service  = local.nginx_service
+        }
+      ],
+      [
+        {
+          hostname = local.protected_apps[k].hostname
+          service  = local.nginx_service
+          origin_request = {
+            access = {
+              required  = true
+              team_name = var.cloudflare_access_team_name
+              aud_tag   = [cloudflare_zero_trust_access_application.protected_apps[k].aud]
+            }
+          }
+        }
+      ]
+    )
+  ])
 }
 
 # -----------------------------------------------------------------------------
@@ -116,6 +144,13 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "main" {
       condition     = local.cloudflare_access_enabled
       error_message = "platform_admin_emails または cloudflare_access_team_name が未設定です。Cloudflare Access 無しで管理画面（VelaUX / Headlamp / Backrest）のトンネル経路を構成することはできません。両方を設定してから apply してください。"
     }
+    precondition {
+      condition = alltrue([
+        for v in values(var.access_protected_apps) :
+        !contains([var.velaux_hostname, var.dashboard_hostname, var.backup_hostname], v.hostname)
+      ])
+      error_message = "access_protected_apps の hostname にプラットフォーム予約ホスト名（velaux_hostname / dashboard_hostname / backup_hostname）は指定できません。"
+    }
   }
 
   account_id = var.cloudflare_account_id
@@ -152,6 +187,10 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "main" {
           service        = local.backrest_service
           origin_request = local.backup_origin_request
         },
+      ],
+      # Cloudflare Access 保護対象アプリ（例: robopolice.wax100.io）。ワイルドカードより前に置く
+      local.protected_app_ingress_rules,
+      [
         # アプリはすべて ingress-nginx へ。振り分けは Ingress リソースが行う。
         # http_host_header は Host ヘッダを上書きする項目なので、省略すればクライアントの
         # 元の Host ヘッダがそのまま渡る（空文字 "" を明示すると Cloudflare Provider v5 で

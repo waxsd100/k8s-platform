@@ -58,3 +58,13 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 # 既存 Cloud SQL へ Auth Proxy で接続する本番アプリ一覧（既定は ["robopolice"]）。
 # prod-<app>/cloud-sql-proxy ServiceAccount に Workload Identity 経由で roles/cloudsql.client を付与する。
 # cloud_sql_client_apps = ["robopolice"]
+
+# Cloudflare Access で保護するアプリ一覧（既定は robopolice.wax100.io + /youtube/websub のみ Bypass）。
+# allowed_emails を省略すると platform_admin_emails を共有する。
+# access_protected_apps = {
+#   robopolice = {
+#     name         = "RoboPolice Dashboard"
+#     hostname     = "robopolice.wax100.io"
+#     bypass_paths = ["/youtube/websub"]
+#   }
+# }
