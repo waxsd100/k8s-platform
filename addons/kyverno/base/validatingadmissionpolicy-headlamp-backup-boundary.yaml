@@ -31,7 +31,7 @@ spec:
       - apiGroups: ["*"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE", "CONNECT"]
-        resources: ["*/*", "*"]
+        resources: ["*/*"]
   matchConditions:
     - name: only-headlamp-user
       expression: "request.userInfo.username == 'system:serviceaccount:headlamp:headlamp-user'"
