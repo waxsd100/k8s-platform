@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - ../../base
+  - velaux-sync.yaml
+  - ingress.yaml
+  - external-secret.yaml
+
+# NOTE: top-level の namespace: は設定しない。設定すると velaux-sync.yaml
+#       (namespace: velaux-store) まで prod-robopolice に書き換わってしまうため、
+#       unsetOnly: true の NamespaceTransformer で namespace 未設定リソースのみ prod-robopolice に設定する。
+#       本番固有の差分（リソース、HPA、PVC 容量など）はこのファイルに追記する（再昇格で上書きしない）。
+transformers:
+  - |-
+    apiVersion: builtin
+    kind: NamespaceTransformer
+    metadata:
+      name: set-prod-namespace
+      namespace: prod-robopolice
+    unsetOnly: true
+    setRoleBindingSubjects: none
