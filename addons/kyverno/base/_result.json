@@ -79310,8 +79310,7 @@
               "CONNECT"
             ],
             "resources": [
-              "*/*",
-              "*"
+              "*/*"
             ]
           }
         ]
@@ -81358,10 +81357,16 @@
               }
             },
             {
+              "name": "cronjobName",
+              "variable": {
+                "jmesPath": "isBackupCronJobOwner && owner.name || 'db-backup'"
+              }
+            },
+            {
               "apiCall": {
                 "default": {},
                 "jmesPath": "@",
-                "urlPath": "/apis/batch/v1/namespaces/infra/cronjobs/{{ (isBackupCronJobOwner && owner.name) || 'db-backup' }}"
+                "urlPath": "/apis/batch/v1/namespaces/infra/cronjobs/{{ cronjobName }}"
               },
               "name": "cronjob"
             }
