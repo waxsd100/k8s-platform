@@ -462,6 +462,17 @@
                 "type": "ClusterIP"
               },
               "type": "expose"
+            },
+            {
+              "properties": {
+                "env": {
+                  "MESSAGE_HISTORY_DAYS": "0",
+                  "PGDATABASE": "robo_police",
+                  "PGUSER": "robo-police",
+                  "WEB_DASHBOARD": "false"
+                }
+              },
+              "type": "env"
             }
           ],
           "type": "webservice"
