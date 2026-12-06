@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# NOTE: このディレクトリは KubeVela / VelaUX の dev 環境から昇格されたものです。
+#       base/application.yaml（および補助 base/resources.yaml）は再昇格のたびに上書きされます。
+#       環境固有の調整は overlays/production/ 側で行ってください。
+resources:
+  - application.yaml

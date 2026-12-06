@@ -1,0 +1,34 @@
+# VelaUX の Production (GitOps Read-Only) プロジェクトへ prod-robopolice を事前登録する ConfigMap。
+# CR2UX が Config Sync 管理下の Application を検出した際、prod-robopolice への書込みを一切行わず
+# 状態・トポロジ・Pod・ログ・イベントを VelaUX UI 上で読取専用可視化する。
+# 再昇格のたびに上書きされる（固定タイムスタンプのため差分は出ない）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tg-local-prod-robopolice
+  namespace: velaux-store
+  annotations:
+    config.kubernetes.io/depends-on: "/Namespace/velaux-store"
+  labels:
+    name: local-prod-robopolice
+    primaryKey: local-prod-robopolice
+    project: production
+    table: vela_target
+binaryData:
+  data: eyJjcmVhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJ1cGRhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJuYW1lIjoibG9jYWwtcHJvZC1yb2JvcG9saWNlIiwiYWxpYXMiOiJwcm9kLXJvYm9wb2xpY2UiLCJwcm9qZWN0IjoicHJvZHVjdGlvbiIsImRlc2NyaXB0aW9uIjoiR2l0T3BzIHByb2QgdGFyZ2V0IChDb25maWcgU3luYyBtYW5hZ2VkKSIsImNsdXN0ZXIiOnsiY2x1c3Rlck5hbWUiOiJsb2NhbCIsIm5hbWVzcGFjZSI6InByb2Qtcm9ib3BvbGljZSJ9fQ==
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ev-prod-robopolice
+  namespace: velaux-store
+  annotations:
+    config.kubernetes.io/depends-on: "/Namespace/velaux-store"
+  labels:
+    name: prod-robopolice
+    namespace: prod-robopolice
+    primaryKey: prod-robopolice
+    project: production
+    table: vela_env
+binaryData:
+  data: eyJjcmVhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJ1cGRhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJuYW1lIjoicHJvZC1yb2JvcG9saWNlIiwiYWxpYXMiOiJwcm9kLXJvYm9wb2xpY2UiLCJkZXNjcmlwdGlvbiI6IkdpdE9wcyBwcm9kIGVudmlyb25tZW50IChDb25maWcgU3luYyBtYW5hZ2VkKSIsInByb2plY3QiOiJwcm9kdWN0aW9uIiwibmFtZXNwYWNlIjoicHJvZC1yb2JvcG9saWNlIiwidGFyZ2V0cyI6WyJsb2NhbC1wcm9kLXJvYm9wb2xpY2UiXX0=

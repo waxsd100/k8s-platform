@@ -5,4 +5,5 @@ kind: Kustomization
 # KubeVela / VelaUX の dev 環境から昇格された Pull Request がこの一覧に追記する。
 # ここに載ったものは Config Sync が管理し、VelaUX / KubeVela からは変更できない
 # (addons/kyverno/base/ の velaux-namespace-boundary / velaux-cluster-boundary / vela-core-boundary)。
-resources: []
+resources:
+  - robopolice/overlays/production

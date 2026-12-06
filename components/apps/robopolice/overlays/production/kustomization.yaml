@@ -1,0 +1,50 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - ../../base
+  - velaux-sync.yaml
+  - ingress.yaml
+  - external-secret.yaml
+  - cloud-sql-proxy.yaml
+
+# NOTE: top-level の namespace: は設定しない。設定すると velaux-sync.yaml
+#       (namespace: velaux-store) まで prod-robopolice に書き換わってしまうため、
+#       unsetOnly: true の NamespaceTransformer で namespace 未設定リソースのみ prod-robopolice に設定する。
+#       本番固有の差分（リソース、HPA、PVC 容量など）はこのファイルに追記する（再昇格で上書きしない）。
+transformers:
+  - |-
+    apiVersion: builtin
+    kind: NamespaceTransformer
+    metadata:
+      name: set-prod-namespace
+      namespace: prod-robopolice
+    unsetOnly: true
+    setRoleBindingSubjects: none
+
+# 本番固有の環境変数上書き（KubeVela の env トレイトで変数名単位に上書きするため、
+# base/application.yaml の env 配列順が変わっても壊れず、今後の再昇格でも維持される）。
+#   - PGDATABASE / PGUSER: 既存 Cloud SQL (wax100-db) の robo_police / robo-police に合わせる
+#   - MESSAGE_HISTORY_DAYS: Dev 側が "1" 等に変わっても本番の過去ログ自動削除を防止（"0" = 無制限）
+#   - WEB_DASHBOARD: 認証なし管理 UI を本番で確実に無効化
+patches:
+  - target:
+      group: core.oam.dev
+      version: v1beta1
+      kind: Application
+      name: robopolice
+    patch: |-
+      - op: test
+        path: /spec/components/0/name
+        value: robopolice-app
+      - op: add
+        path: /spec/components/0/traits/-
+        value:
+          type: env
+          properties:
+            env:
+              PGDATABASE: robo_police
+              PGUSER: robo-police
+              MESSAGE_HISTORY_DAYS: "0"
+              WEB_DASHBOARD: "false"

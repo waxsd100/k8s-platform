@@ -1,0 +1,726 @@
+[
+  {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+      "labels": {
+        "pod-security.kubernetes.io/audit": "restricted",
+        "pod-security.kubernetes.io/enforce": "baseline",
+        "pod-security.kubernetes.io/warn": "restricted",
+        "wax100.io/environment": "production"
+      },
+      "name": "prod-robopolice"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "ServiceAccount",
+    "metadata": {
+      "name": "cloud-sql-proxy",
+      "namespace": "prod-robopolice"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "binaryData": {
+      "data": "eyJjcmVhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJ1cGRhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJuYW1lIjoicHJvZC1yb2JvcG9saWNlIiwiYWxpYXMiOiJwcm9kLXJvYm9wb2xpY2UiLCJkZXNjcmlwdGlvbiI6IkdpdE9wcyBwcm9kIGVudmlyb25tZW50IChDb25maWcgU3luYyBtYW5hZ2VkKSIsInByb2plY3QiOiJwcm9kdWN0aW9uIiwibmFtZXNwYWNlIjoicHJvZC1yb2JvcG9saWNlIiwidGFyZ2V0cyI6WyJsb2NhbC1wcm9kLXJvYm9wb2xpY2UiXX0="
+    },
+    "kind": "ConfigMap",
+    "metadata": {
+      "annotations": {
+        "config.kubernetes.io/depends-on": "/Namespace/velaux-store"
+      },
+      "labels": {
+        "name": "prod-robopolice",
+        "namespace": "prod-robopolice",
+        "primaryKey": "prod-robopolice",
+        "project": "production",
+        "table": "vela_env"
+      },
+      "name": "ev-prod-robopolice",
+      "namespace": "velaux-store"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "binaryData": {
+      "data": "eyJjcmVhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJ1cGRhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJuYW1lIjoibG9jYWwtcHJvZC1yb2JvcG9saWNlIiwiYWxpYXMiOiJwcm9kLXJvYm9wb2xpY2UiLCJwcm9qZWN0IjoicHJvZHVjdGlvbiIsImRlc2NyaXB0aW9uIjoiR2l0T3BzIHByb2QgdGFyZ2V0IChDb25maWcgU3luYyBtYW5hZ2VkKSIsImNsdXN0ZXIiOnsiY2x1c3Rlck5hbWUiOiJsb2NhbCIsIm5hbWVzcGFjZSI6InByb2Qtcm9ib3BvbGljZSJ9fQ=="
+    },
+    "kind": "ConfigMap",
+    "metadata": {
+      "annotations": {
+        "config.kubernetes.io/depends-on": "/Namespace/velaux-store"
+      },
+      "labels": {
+        "name": "local-prod-robopolice",
+        "primaryKey": "local-prod-robopolice",
+        "project": "production",
+        "table": "vela_target"
+      },
+      "name": "tg-local-prod-robopolice",
+      "namespace": "velaux-store"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {
+      "labels": {
+        "app.kubernetes.io/name": "cloud-sql-proxy"
+      },
+      "name": "robopolice-postgres",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "ports": [
+        {
+          "name": "postgres",
+          "port": 5432,
+          "protocol": "TCP",
+          "targetPort": "postgres"
+        }
+      ],
+      "selector": {
+        "app.kubernetes.io/name": "cloud-sql-proxy"
+      },
+      "type": "ClusterIP"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {
+      "name": "robopolice-websub",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "ports": [
+        {
+          "name": "http",
+          "port": 8080,
+          "protocol": "TCP",
+          "targetPort": 8080
+        }
+      ],
+      "selector": {
+        "app.oam.dev/component": "robopolice-app",
+        "app.oam.dev/name": "robopolice"
+      },
+      "type": "ClusterIP"
+    }
+  },
+  {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "labels": {
+        "app.kubernetes.io/name": "cloud-sql-proxy"
+      },
+      "name": "cloud-sql-proxy",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "replicas": 1,
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/name": "cloud-sql-proxy"
+        }
+      },
+      "template": {
+        "metadata": {
+          "annotations": {
+            "wax100.io/backup": "false"
+          },
+          "labels": {
+            "app.kubernetes.io/name": "cloud-sql-proxy"
+          }
+        },
+        "spec": {
+          "containers": [
+            {
+              "args": [
+                "--address=0.0.0.0",
+                "--port=15432",
+                "--auto-ip",
+                "--health-check",
+                "--http-address=0.0.0.0",
+                "--http-port=9090",
+                "--max-sigterm-delay=30s",
+                "$(INSTANCE_CONNECTION_NAME)"
+              ],
+              "env": [
+                {
+                  "name": "INSTANCE_CONNECTION_NAME",
+                  "valueFrom": {
+                    "secretKeyRef": {
+                      "key": "INSTANCE_CONNECTION_NAME",
+                      "name": "cloud-sql-proxy"
+                    }
+                  }
+                }
+              ],
+              "image": "gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0",
+              "livenessProbe": {
+                "httpGet": {
+                  "path": "/liveness",
+                  "port": "health"
+                },
+                "periodSeconds": 30,
+                "timeoutSeconds": 5
+              },
+              "name": "cloud-sql-proxy",
+              "ports": [
+                {
+                  "containerPort": 15432,
+                  "name": "postgres",
+                  "protocol": "TCP"
+                },
+                {
+                  "containerPort": 9090,
+                  "name": "health",
+                  "protocol": "TCP"
+                }
+              ],
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/readiness",
+                  "port": "health"
+                },
+                "periodSeconds": 10,
+                "timeoutSeconds": 5
+              },
+              "resources": {
+                "limits": {
+                  "cpu": "250m",
+                  "memory": "128Mi"
+                },
+                "requests": {
+                  "cpu": "50m",
+                  "memory": "64Mi"
+                }
+              },
+              "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": [
+                    "ALL"
+                  ]
+                },
+                "readOnlyRootFilesystem": true
+              },
+              "startupProbe": {
+                "failureThreshold": 30,
+                "httpGet": {
+                  "path": "/startup",
+                  "port": "health"
+                },
+                "periodSeconds": 2
+              }
+            }
+          ],
+          "securityContext": {
+            "runAsGroup": 65532,
+            "runAsNonRoot": true,
+            "runAsUser": 65532,
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "serviceAccountName": "cloud-sql-proxy"
+        }
+      }
+    }
+  },
+  {
+    "apiVersion": "core.oam.dev/v1beta1",
+    "kind": "Application",
+    "metadata": {
+      "annotations": {
+        "config.kubernetes.io/depends-on": "/namespaces/velaux-store/ConfigMap/tg-local-prod-robopolice,/namespaces/velaux-store/ConfigMap/ev-prod-robopolice,apps/namespaces/vela-system/Deployment/kubevela-vela-core",
+        "ux.oam.dev/deployed-generation": "4"
+      },
+      "labels": {
+        "oam.dev/render-hash": "9c19c9fd4f830c08"
+      },
+      "name": "robopolice",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "components": [
+        {
+          "dependsOn": [
+            "robopolice-redis"
+          ],
+          "name": "robopolice-app",
+          "properties": {
+            "cpu": "250m",
+            "env": [
+              {
+                "name": "GLOBAL_BOT_PREFIX",
+                "value": "!"
+              },
+              {
+                "name": "CREATOR_IDS",
+                "value": "278810246070403073"
+              },
+              {
+                "name": "STAFF_ROLE_ID",
+                "value": "686607642566590483"
+              },
+              {
+                "name": "MESSAGE_EMBEDDINGS",
+                "value": "true"
+              },
+              {
+                "name": "MESSAGE_HISTORY_DAYS",
+                "value": "0"
+              },
+              {
+                "name": "SERVER_LORE",
+                "value": "true"
+              },
+              {
+                "name": "WEB_DASHBOARD",
+                "value": "false"
+              },
+              {
+                "name": "BOT_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "BOT_TOKEN",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "DISCORD_WEBHOOK_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "DISCORD_WEBHOOK_URL",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "AES_KEY",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "AES_KEY",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "CLOUDFLARE_ACCOUNT_ID",
+                "value": "cf35a622ce3216312ac8bb655e5f7229"
+              },
+              {
+                "name": "CLOUDFLARE_AI_GATEWAY_BYOK_ALIAS",
+                "value": "Gemini_API_Key"
+              },
+              {
+                "name": "CLOUDFLARE_AI_GATEWAY_ID",
+                "value": "ai-gateway"
+              },
+              {
+                "name": "CLOUDFLARE_AI_GATEWAY_URL",
+                "value": "https://ai-gateway.skyblock.jp"
+              },
+              {
+                "name": "GEMINI_EMBEDDING_MODEL",
+                "value": "gemini-embedding-2"
+              },
+              {
+                "name": "CLOUDFLARE_AI_GATEWAY_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "CLOUDFLARE_AI_GATEWAY_TOKEN",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "CF_ACCESS_CLIENT_ID",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "CF_ACCESS_CLIENT_ID",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "CF_ACCESS_CLIENT_SECRET",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "CF_ACCESS_CLIENT_SECRET",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "YOUTUBE_API_KEY",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "YOUTUBE_API_KEY",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "YOUTUBE_WEBSUB_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "YOUTUBE_WEBSUB_URL",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "YOUTUBE_WEBSUB_SECRET",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "YOUTUBE_WEBSUB_SECRET",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "PGHOST",
+                "value": "robopolice-postgres"
+              },
+              {
+                "name": "PGPORT",
+                "value": "5432"
+              },
+              {
+                "name": "PGDATABASE",
+                "value": "robopolice"
+              },
+              {
+                "name": "PGUSER",
+                "value": "robopolice"
+              },
+              {
+                "name": "PGPASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "POSTGRES_PASSWORD",
+                    "name": "robopolice-db-secret"
+                  }
+                }
+              },
+              {
+                "name": "REDIS_HOST",
+                "value": "robopolice-redis"
+              },
+              {
+                "name": "REDIS_PORT",
+                "value": "6379"
+              },
+              {
+                "name": "REDIS_USER",
+                "value": "default"
+              },
+              {
+                "name": "REDIS_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "REDIS_PASSWORD",
+                    "name": "robopolice-redis-secret"
+                  }
+                }
+              }
+            ],
+            "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:latest",
+            "imagePullPolicy": "Always",
+            "memory": "512Mi"
+          },
+          "traits": [
+            {
+              "properties": {
+                "replicas": 1
+              },
+              "type": "scaler"
+            },
+            {
+              "properties": {
+                "strategy": {
+                  "type": "Recreate"
+                },
+                "targetKind": "Deployment"
+              },
+              "type": "k8s-update-strategy"
+            },
+            {
+              "properties": {
+                "ports": [
+                  {
+                    "port": 80,
+                    "protocol": "TCP"
+                  }
+                ],
+                "type": "ClusterIP"
+              },
+              "type": "expose"
+            },
+            {
+              "properties": {
+                "env": {
+                  "MESSAGE_HISTORY_DAYS": "0",
+                  "PGDATABASE": "robo_police",
+                  "PGUSER": "robo-police",
+                  "WEB_DASHBOARD": "false"
+                }
+              },
+              "type": "env"
+            }
+          ],
+          "type": "webservice"
+        },
+        {
+          "name": "robopolice-redis",
+          "properties": {
+            "args": [
+              "exec redis-server --requirepass \"$REDIS_PASSWORD\""
+            ],
+            "cmd": [
+              "sh",
+              "-c"
+            ],
+            "env": [
+              {
+                "name": "REDIS_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "REDIS_PASSWORD",
+                    "name": "robopolice-redis-secret"
+                  }
+                }
+              }
+            ],
+            "image": "redis:7-alpine",
+            "ports": [
+              {
+                "expose": true,
+                "port": 6379
+              }
+            ]
+          },
+          "type": "statefulset"
+        }
+      ],
+      "workflow": {
+        "mode": {},
+        "steps": [
+          {
+            "meta": {
+              "alias": "Deploy to local-dev-robopolice"
+            },
+            "name": "local-dev-robopolice",
+            "type": "deploy"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "apiVersion": "external-secrets.io/v1",
+    "kind": "ExternalSecret",
+    "metadata": {
+      "annotations": {
+        "config.kubernetes.io/depends-on": "apps/namespaces/external-secrets/Deployment/external-secrets,apps/namespaces/external-secrets/Deployment/external-secrets-webhook,apps/namespaces/external-secrets/Deployment/external-secrets-cert-controller,external-secrets.io/ClusterSecretStore/gcp-secret-store"
+      },
+      "name": "cloud-sql-proxy",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "data": [
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_cloud-sql-proxy-INSTANCE_CONNECTION_NAME"
+          },
+          "secretKey": "INSTANCE_CONNECTION_NAME"
+        }
+      ],
+      "refreshInterval": "1h",
+      "secretStoreRef": {
+        "kind": "ClusterSecretStore",
+        "name": "gcp-secret-store"
+      },
+      "target": {
+        "creationPolicy": "Owner",
+        "name": "cloud-sql-proxy"
+      }
+    }
+  },
+  {
+    "apiVersion": "external-secrets.io/v1",
+    "kind": "ExternalSecret",
+    "metadata": {
+      "annotations": {
+        "config.kubernetes.io/depends-on": "apps/namespaces/external-secrets/Deployment/external-secrets,apps/namespaces/external-secrets/Deployment/external-secrets-webhook,apps/namespaces/external-secrets/Deployment/external-secrets-cert-controller,external-secrets.io/ClusterSecretStore/gcp-secret-store"
+      },
+      "name": "robopolice-db-secret",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "data": [
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-db-secret-POSTGRES_PASSWORD"
+          },
+          "secretKey": "POSTGRES_PASSWORD"
+        }
+      ],
+      "refreshInterval": "1h",
+      "secretStoreRef": {
+        "kind": "ClusterSecretStore",
+        "name": "gcp-secret-store"
+      },
+      "target": {
+        "creationPolicy": "Owner",
+        "name": "robopolice-db-secret"
+      }
+    }
+  },
+  {
+    "apiVersion": "external-secrets.io/v1",
+    "kind": "ExternalSecret",
+    "metadata": {
+      "annotations": {
+        "config.kubernetes.io/depends-on": "apps/namespaces/external-secrets/Deployment/external-secrets,apps/namespaces/external-secrets/Deployment/external-secrets-webhook,apps/namespaces/external-secrets/Deployment/external-secrets-cert-controller,external-secrets.io/ClusterSecretStore/gcp-secret-store"
+      },
+      "name": "robopolice-redis-secret",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "data": [
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-redis-secret-REDIS_PASSWORD"
+          },
+          "secretKey": "REDIS_PASSWORD"
+        }
+      ],
+      "refreshInterval": "1h",
+      "secretStoreRef": {
+        "kind": "ClusterSecretStore",
+        "name": "gcp-secret-store"
+      },
+      "target": {
+        "creationPolicy": "Owner",
+        "name": "robopolice-redis-secret"
+      }
+    }
+  },
+  {
+    "apiVersion": "external-secrets.io/v1",
+    "kind": "ExternalSecret",
+    "metadata": {
+      "annotations": {
+        "config.kubernetes.io/depends-on": "apps/namespaces/external-secrets/Deployment/external-secrets,apps/namespaces/external-secrets/Deployment/external-secrets-webhook,apps/namespaces/external-secrets/Deployment/external-secrets-cert-controller,external-secrets.io/ClusterSecretStore/gcp-secret-store"
+      },
+      "name": "robopolice-secret",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "data": [
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-BOT_TOKEN"
+          },
+          "secretKey": "BOT_TOKEN"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-DISCORD_WEBHOOK_URL"
+          },
+          "secretKey": "DISCORD_WEBHOOK_URL"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-AES_KEY"
+          },
+          "secretKey": "AES_KEY"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-CLOUDFLARE_AI_GATEWAY_TOKEN"
+          },
+          "secretKey": "CLOUDFLARE_AI_GATEWAY_TOKEN"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-CF_ACCESS_CLIENT_ID"
+          },
+          "secretKey": "CF_ACCESS_CLIENT_ID"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-CF_ACCESS_CLIENT_SECRET"
+          },
+          "secretKey": "CF_ACCESS_CLIENT_SECRET"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-YOUTUBE_API_KEY"
+          },
+          "secretKey": "YOUTUBE_API_KEY"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-YOUTUBE_WEBSUB_URL"
+          },
+          "secretKey": "YOUTUBE_WEBSUB_URL"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-YOUTUBE_WEBSUB_SECRET"
+          },
+          "secretKey": "YOUTUBE_WEBSUB_SECRET"
+        }
+      ],
+      "refreshInterval": "1h",
+      "secretStoreRef": {
+        "kind": "ClusterSecretStore",
+        "name": "gcp-secret-store"
+      },
+      "target": {
+        "creationPolicy": "Owner",
+        "name": "robopolice-secret"
+      }
+    }
+  },
+  {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "Ingress",
+    "metadata": {
+      "name": "robopolice",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "ingressClassName": "nginx",
+      "rules": [
+        {
+          "host": "robopolice.wax100.io",
+          "http": {
+            "paths": [
+              {
+                "backend": {
+                  "service": {
+                    "name": "robopolice-websub",
+                    "port": {
+                      "number": 8080
+                    }
+                  }
+                },
+                "path": "/youtube/websub",
+                "pathType": "Exact"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,35 @@
+# cloudflared は *.wax100.io をまとめて ingress-nginx に流している。
+# RoboPolice の管理 Web UI（/ および /api/*）は認証を持たないため外部公開せず、
+# YouTube PubSubHubbub コールバック（/youtube/websub）のみを Exact 一致でポート 8080 へ転送する。
+apiVersion: v1
+kind: Service
+metadata:
+  name: robopolice-websub
+spec:
+  type: ClusterIP
+  selector:
+    app.oam.dev/name: robopolice
+    app.oam.dev/component: robopolice-app
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: robopolice
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: robopolice.wax100.io
+      http:
+        paths:
+          - path: "/youtube/websub"
+            pathType: Exact
+            backend:
+              service:
+                name: robopolice-websub
+                port:
+                  number: 8080
