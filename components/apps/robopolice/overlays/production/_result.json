@@ -14,6 +14,14 @@
   },
   {
     "apiVersion": "v1",
+    "kind": "ServiceAccount",
+    "metadata": {
+      "name": "cloud-sql-proxy",
+      "namespace": "prod-robopolice"
+    }
+  },
+  {
+    "apiVersion": "v1",
     "binaryData": {
       "data": "eyJjcmVhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJ1cGRhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJuYW1lIjoicHJvZC1yb2JvcG9saWNlIiwiYWxpYXMiOiJwcm9kLXJvYm9wb2xpY2UiLCJkZXNjcmlwdGlvbiI6IkdpdE9wcyBwcm9kIGVudmlyb25tZW50IChDb25maWcgU3luYyBtYW5hZ2VkKSIsInByb2plY3QiOiJwcm9kdWN0aW9uIiwibmFtZXNwYWNlIjoicHJvZC1yb2JvcG9saWNlIiwidGFyZ2V0cyI6WyJsb2NhbC1wcm9kLXJvYm9wb2xpY2UiXX0="
     },
@@ -51,6 +59,176 @@
       },
       "name": "tg-local-prod-robopolice",
       "namespace": "velaux-store"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {
+      "labels": {
+        "app.kubernetes.io/name": "cloud-sql-proxy"
+      },
+      "name": "robopolice-postgres",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "ports": [
+        {
+          "name": "postgres",
+          "port": 5432,
+          "protocol": "TCP",
+          "targetPort": "postgres"
+        }
+      ],
+      "selector": {
+        "app.kubernetes.io/name": "cloud-sql-proxy"
+      },
+      "type": "ClusterIP"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {
+      "name": "robopolice-websub",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "ports": [
+        {
+          "name": "http",
+          "port": 8080,
+          "protocol": "TCP",
+          "targetPort": 8080
+        }
+      ],
+      "selector": {
+        "app.oam.dev/component": "robopolice-app",
+        "app.oam.dev/name": "robopolice"
+      },
+      "type": "ClusterIP"
+    }
+  },
+  {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "labels": {
+        "app.kubernetes.io/name": "cloud-sql-proxy"
+      },
+      "name": "cloud-sql-proxy",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "replicas": 1,
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/name": "cloud-sql-proxy"
+        }
+      },
+      "template": {
+        "metadata": {
+          "annotations": {
+            "wax100.io/backup": "false"
+          },
+          "labels": {
+            "app.kubernetes.io/name": "cloud-sql-proxy"
+          }
+        },
+        "spec": {
+          "containers": [
+            {
+              "args": [
+                "--address=0.0.0.0",
+                "--port=15432",
+                "--auto-ip",
+                "--health-check",
+                "--http-address=0.0.0.0",
+                "--http-port=9090",
+                "--max-sigterm-delay=30s",
+                "$(INSTANCE_CONNECTION_NAME)"
+              ],
+              "env": [
+                {
+                  "name": "INSTANCE_CONNECTION_NAME",
+                  "valueFrom": {
+                    "secretKeyRef": {
+                      "key": "INSTANCE_CONNECTION_NAME",
+                      "name": "cloud-sql-proxy"
+                    }
+                  }
+                }
+              ],
+              "image": "gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0",
+              "livenessProbe": {
+                "httpGet": {
+                  "path": "/liveness",
+                  "port": "health"
+                },
+                "periodSeconds": 30,
+                "timeoutSeconds": 5
+              },
+              "name": "cloud-sql-proxy",
+              "ports": [
+                {
+                  "containerPort": 15432,
+                  "name": "postgres",
+                  "protocol": "TCP"
+                },
+                {
+                  "containerPort": 9090,
+                  "name": "health",
+                  "protocol": "TCP"
+                }
+              ],
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/readiness",
+                  "port": "health"
+                },
+                "periodSeconds": 10,
+                "timeoutSeconds": 5
+              },
+              "resources": {
+                "limits": {
+                  "cpu": "250m",
+                  "memory": "128Mi"
+                },
+                "requests": {
+                  "cpu": "50m",
+                  "memory": "64Mi"
+                }
+              },
+              "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": [
+                    "ALL"
+                  ]
+                },
+                "readOnlyRootFilesystem": true
+              },
+              "startupProbe": {
+                "failureThreshold": 30,
+                "httpGet": {
+                  "path": "/startup",
+                  "port": "health"
+                },
+                "periodSeconds": 2
+              }
+            }
+          ],
+          "securityContext": {
+            "runAsGroup": 65532,
+            "runAsNonRoot": true,
+            "runAsUser": 65532,
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "serviceAccountName": "cloud-sql-proxy"
+        }
+      }
     }
   },
   {
@@ -319,6 +497,36 @@
       "annotations": {
         "config.kubernetes.io/depends-on": "apps/namespaces/external-secrets/Deployment/external-secrets,apps/namespaces/external-secrets/Deployment/external-secrets-webhook,apps/namespaces/external-secrets/Deployment/external-secrets-cert-controller,external-secrets.io/ClusterSecretStore/gcp-secret-store"
       },
+      "name": "cloud-sql-proxy",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "data": [
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_cloud-sql-proxy-INSTANCE_CONNECTION_NAME"
+          },
+          "secretKey": "INSTANCE_CONNECTION_NAME"
+        }
+      ],
+      "refreshInterval": "1h",
+      "secretStoreRef": {
+        "kind": "ClusterSecretStore",
+        "name": "gcp-secret-store"
+      },
+      "target": {
+        "creationPolicy": "Owner",
+        "name": "cloud-sql-proxy"
+      }
+    }
+  },
+  {
+    "apiVersion": "external-secrets.io/v1",
+    "kind": "ExternalSecret",
+    "metadata": {
+      "annotations": {
+        "config.kubernetes.io/depends-on": "apps/namespaces/external-secrets/Deployment/external-secrets,apps/namespaces/external-secrets/Deployment/external-secrets-webhook,apps/namespaces/external-secrets/Deployment/external-secrets-cert-controller,external-secrets.io/ClusterSecretStore/gcp-secret-store"
+      },
       "name": "robopolice-db-secret",
       "namespace": "prod-robopolice"
     },
@@ -425,6 +633,18 @@
             "key": "prod-robopolice_robopolice-secret-YOUTUBE_API_KEY"
           },
           "secretKey": "YOUTUBE_API_KEY"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-YOUTUBE_WEBSUB_URL"
+          },
+          "secretKey": "YOUTUBE_WEBSUB_URL"
+        },
+        {
+          "remoteRef": {
+            "key": "prod-robopolice_robopolice-secret-YOUTUBE_WEBSUB_SECRET"
+          },
+          "secretKey": "YOUTUBE_WEBSUB_SECRET"
         }
       ],
       "refreshInterval": "1h",
@@ -455,14 +675,14 @@
               {
                 "backend": {
                   "service": {
-                    "name": "robopolice-app",
+                    "name": "robopolice-websub",
                     "port": {
-                      "number": 80
+                      "number": 8080
                     }
                   }
                 },
-                "path": "/",
-                "pathType": "Prefix"
+                "path": "/youtube/websub",
+                "pathType": "Exact"
               }
             ]
           }

@@ -1,0 +1,127 @@
+# 既存の Cloud SQL インスタンス（接続名は ExternalSecret 経由で Secret Manager から取得）へ
+# Workload Identity Federation（静的 SA キー不要）で接続する Auth Proxy。
+#
+# Service 名を robopolice-postgres (port 5432) に揃えているため、
+# base/application.yaml の PGHOST=robopolice-postgres を一切書き換えずに接続できる。
+# コンテナの待ち受けポートは 15432 とし、さらに Pod 注釈 wax100.io/backup: "false" を付与して
+# infra/db-backup（5432 番検出の自動ダンプ）の対象外にしている（バックアップは Cloud SQL 側で管理）。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cloud-sql-proxy
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cloud-sql-proxy
+  annotations:
+    config.kubernetes.io/depends-on: "apps/namespaces/external-secrets/Deployment/external-secrets,apps/namespaces/external-secrets/Deployment/external-secrets-webhook,apps/namespaces/external-secrets/Deployment/external-secrets-cert-controller,external-secrets.io/ClusterSecretStore/gcp-secret-store"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: gcp-secret-store
+    kind: ClusterSecretStore
+  target:
+    name: cloud-sql-proxy
+    creationPolicy: Owner
+  data:
+    - secretKey: INSTANCE_CONNECTION_NAME
+      remoteRef:
+        key: prod-robopolice_cloud-sql-proxy-INSTANCE_CONNECTION_NAME
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloud-sql-proxy
+  labels:
+    app.kubernetes.io/name: cloud-sql-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloud-sql-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cloud-sql-proxy
+      annotations:
+        wax100.io/backup: "false"
+    spec:
+      serviceAccountName: cloud-sql-proxy
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
+          args:
+            - "--address=0.0.0.0"
+            - "--port=15432"
+            - "--auto-ip"
+            - "--health-check"
+            - "--http-address=0.0.0.0"
+            - "--http-port=9090"
+            - "--max-sigterm-delay=30s"
+            - "$(INSTANCE_CONNECTION_NAME)"
+          env:
+            - name: INSTANCE_CONNECTION_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: cloud-sql-proxy
+                  key: INSTANCE_CONNECTION_NAME
+          ports:
+            - name: postgres
+              containerPort: 15432
+              protocol: TCP
+            - name: health
+              containerPort: 9090
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: health
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readiness
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /liveness
+              port: health
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: robopolice-postgres
+  labels:
+    app.kubernetes.io/name: cloud-sql-proxy
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: cloud-sql-proxy
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
