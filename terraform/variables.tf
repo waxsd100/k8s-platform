@@ -386,3 +386,72 @@ variable "cloud_sql_client_apps" {
     error_message = "cloud_sql_client_apps には重複のない英小文字・数字・ハイフン（1〜49 文字）のアプリ名を指定してください。"
   }
 }
+
+# =============================================================================
+# Cloudflare Access 保護対象アプリ（管理 UI 等の認証委譲）
+# =============================================================================
+
+variable "access_protected_apps" {
+  type = map(object({
+    name           = optional(string)
+    hostname       = optional(string)
+    protect_dev    = optional(bool, false)
+    bypass_paths   = optional(list(string), [])
+    allowed_emails = optional(list(string), [])
+  }))
+  description = "Map of application hosts protected by Cloudflare Access (Zero Trust) and cloudflared origin JWT verification before routing to ingress-nginx. Omitting hostname defaults to <key>.<apps_domain>. Setting protect_dev = true also protects dev-<key>.<apps_domain> with the same policy and bypass_paths. Empty allowed_emails reuses platform_admin_emails. bypass_paths supports exact paths (/youtube/websub) and prefix wildcards (/webhooks/*)."
+  default = {
+    robopolice = {
+      name         = "RoboPolice Dashboard"
+      bypass_paths = ["/youtube/websub"]
+      protect_dev  = true
+    }
+  }
+
+  validation {
+    condition     = alltrue([for k, _ in var.access_protected_apps : can(regex("^[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?$", k))])
+    error_message = "access_protected_apps のキーは英小文字・数字・ハイフンのみ 1〜49 文字で指定してください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for _, v in var.access_protected_apps :
+      v.hostname == null || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", v.hostname))
+    ])
+    error_message = "access_protected_apps の hostname を明示する場合は有効な FQDN（例: robopolice.wax100.io）で指定してください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for k, v in var.access_protected_apps :
+      !v.protect_dev || (!startswith(k, "dev-") && (v.hostname == null || !startswith(v.hostname, "dev-")))
+    ])
+    error_message = "access_protected_apps で protect_dev = true を指定する場合、キーおよび hostname に dev- 接頭辞は付けられません。"
+  }
+
+  validation {
+    condition = alltrue([
+      for v in values(var.access_protected_apps) :
+      length(v.bypass_paths) == length(distinct(v.bypass_paths)) &&
+      alltrue([
+        for p in v.bypass_paths :
+        !strcontains(p, "..") && !strcontains(p, "//") && (
+          (can(regex("^/[A-Za-z0-9/_-]+$", p)) && !endswith(p, "/")) ||
+          can(regex("^/[A-Za-z0-9/_-]+/\\*$", p))
+        )
+      ])
+    ])
+    error_message = "access_protected_apps の bypass_paths は完全一致パス（例: /youtube/websub）または前方一致パス（例: /webhooks/*）で重複なく指定してください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for v in values(var.access_protected_apps) :
+      alltrue([
+        for e in v.allowed_emails :
+        can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))
+      ])
+    ])
+    error_message = "access_protected_apps の allowed_emails には example@example.com の形のメールアドレスだけを指定してください。"
+  }
+}

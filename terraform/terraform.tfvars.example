@@ -58,3 +58,22 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 # 既存 Cloud SQL へ Auth Proxy で接続する本番アプリ一覧（既定は ["robopolice"]）。
 # prod-<app>/cloud-sql-proxy ServiceAccount に Workload Identity 経由で roles/cloudsql.client を付与する。
 # cloud_sql_client_apps = ["robopolice"]
+
+# Cloudflare Access + cloudflared JWT 検証で保護するアプリ一覧（既定は robopolice のみ登録済み）。
+# - hostname 省略時は "<アプリキー>.<apps_domain>" を自動使用
+# - protect_dev = true を付けると "dev-<アプリキー>.<apps_domain>" も同一ポリシー＆同一 bypass_paths で自動保護
+# - allowed_emails 省略時は platform_admin_emails を共有（個別指定すれば専用ポリシーを作成）
+# - bypass_paths は完全一致 ("/youtube/websub") と前方一致 ("/webhooks/*") に対応
+# NOTE: ここで定義すると variables.tf の既定値を上書きするため、robopolice も残す場合は併記すること。
+# access_protected_apps = {
+#   robopolice = {
+#     name         = "RoboPolice Dashboard"
+#     bypass_paths = ["/youtube/websub"]
+#     protect_dev  = true
+#   }
+#   my-internal-tool = {
+#     name           = "My Internal Tool"
+#     protect_dev    = true
+#     allowed_emails = ["you@example.com", "teammate@example.com"]
+#   }
+# }
