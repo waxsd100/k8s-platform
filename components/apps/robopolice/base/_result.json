@@ -48,7 +48,7 @@
               },
               {
                 "name": "WEB_DASHBOARD",
-                "value": "false"
+                "value": "true"
               },
               {
                 "name": "BOT_TOKEN",

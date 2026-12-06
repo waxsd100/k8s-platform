@@ -1,6 +1,9 @@
-# cloudflared は *.wax100.io をまとめて ingress-nginx に流している。
-# RoboPolice の管理 Web UI（/ および /api/*）は認証を持たないため外部公開せず、
-# YouTube PubSubHubbub コールバック（/youtube/websub）のみを Exact 一致でポート 8080 へ転送する。
+# robopolice.wax100.io の Web UI（/・/api/*）および YouTube WebSub コールバック（/youtube/websub）を
+# ポート 8080 へ転送する。
+# NOTE: RoboPolice の Web ダッシュボード自体は認証を持たないため、必ず
+#       terraform/cloudflare-access.tf と terraform/cloudflare-tunnel.tf により
+#       Cloudflare Access + cloudflared JWT 検証（/youtube/websub 完全一致のみ Bypass）が
+#       terraform apply 済みであることを前提とする。
 apiVersion: v1
 kind: Service
 metadata:
@@ -26,8 +29,8 @@ spec:
     - host: robopolice.wax100.io
       http:
         paths:
-          - path: "/youtube/websub"
-            pathType: Exact
+          - path: "/"
+            pathType: Prefix
             backend:
               service:
                 name: robopolice-websub
