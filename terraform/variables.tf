@@ -368,3 +368,21 @@ variable "app_build_triggers" {
     error_message = "app_build_triggers の auto_deploy_components には重複のない英小文字・数字・ハイフン（1〜63 文字）の VelaUX コンポーネント名を指定してください。"
   }
 }
+
+# =============================================================================
+# 既存 Cloud SQL への Workload Identity 接続許可（本番アプリ用）
+# =============================================================================
+
+variable "cloud_sql_client_apps" {
+  type        = list(string)
+  description = "Production app names (<app> -> prod-<app>/cloud-sql-proxy ServiceAccount) granted roles/cloudsql.client via Workload Identity Federation so their Cloud SQL Auth Proxy Deployment can connect to existing Cloud SQL instances in this project without static SA keys."
+  default     = ["robopolice"]
+
+  validation {
+    condition = (
+      length(var.cloud_sql_client_apps) == length(distinct(var.cloud_sql_client_apps)) &&
+      alltrue([for a in var.cloud_sql_client_apps : can(regex("^[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?$", a))])
+    )
+    error_message = "cloud_sql_client_apps には重複のない英小文字・数字・ハイフン（1〜49 文字）のアプリ名を指定してください。"
+  }
+}

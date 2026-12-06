@@ -54,3 +54,7 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 #     auto_deploy_components = ["my-private-app"]
 #   }
 # }
+
+# 既存 Cloud SQL へ Auth Proxy で接続する本番アプリ一覧（既定は ["robopolice"]）。
+# prod-<app>/cloud-sql-proxy ServiceAccount に Workload Identity 経由で roles/cloudsql.client を付与する。
+# cloud_sql_client_apps = ["robopolice"]
