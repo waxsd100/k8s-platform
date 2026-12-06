@@ -10,6 +10,9 @@
 #        kubectl label ns <dev の Namespace> wax100.io/single-replica=true
 #      dev に Ingress / gateway trait が無いが本番で自動生成したい場合は次のラベルを付ける
 #        kubectl label ns <dev の Namespace> wax100.io/public=true
+#      Dev のローカル DB 等を本番に持ち込みたくない場合（本番は既存 Cloud SQL 等に繋ぐ場合）は、
+#      該当コンポーネントの annotations / labels トレイトに wax100.io/dev-only: "true" を付けると
+#      本番昇格時に自動除外される（依存元の dependsOn からも自動除去）
 #   3. このジョブが KubeVela Application と補助リソースを取り出し、
 #      components/apps/<app>/{base,overlays/production} に整形して platform リポジトリへ
 #      Pull Request を立てる（本番は prod-<app>。<app> は dev の Namespace 名から先頭の
