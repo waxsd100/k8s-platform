@@ -40,11 +40,15 @@
               },
               {
                 "name": "MESSAGE_HISTORY_DAYS",
-                "value": "1"
+                "value": "0"
               },
               {
                 "name": "SERVER_LORE",
                 "value": "true"
+              },
+              {
+                "name": "WEB_DASHBOARD",
+                "value": "false"
               },
               {
                 "name": "BOT_TOKEN",
@@ -125,6 +129,24 @@
                 "valueFrom": {
                   "secretKeyRef": {
                     "key": "YOUTUBE_API_KEY",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "YOUTUBE_WEBSUB_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "YOUTUBE_WEBSUB_URL",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
+                "name": "YOUTUBE_WEBSUB_SECRET",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "YOUTUBE_WEBSUB_SECRET",
                     "name": "robopolice-secret"
                   }
                 }
