@@ -40,15 +40,43 @@ locals {
     if length(v.allowed_emails) > 0
   }
 
+  # 1 アプリ定義から本番（hostname 省略時は <key>.<apps_domain>）と、
+  # protect_dev = true 時は Dev（dev-<key>.<apps_domain>）を独立した Access Application として展開する。
+  protected_app_targets = merge(
+    {},
+    [
+      for k, v in local.protected_apps : merge(
+        {
+          (k) = {
+            app_key        = k
+            display_name   = coalesce(v.name, k)
+            hostname       = coalesce(v.hostname, "${k}.${var.apps_domain}")
+            bypass_paths   = v.bypass_paths
+            allowed_emails = v.allowed_emails
+          }
+        },
+        v.protect_dev ? {
+          ("${k}-dev") = {
+            app_key        = k
+            display_name   = "${coalesce(v.name, k)} (Dev)"
+            hostname       = "dev-${k}.${var.apps_domain}"
+            bypass_paths   = v.bypass_paths
+            allowed_emails = v.allowed_emails
+          }
+        } : {}
+      )
+    ]...
+  )
+
   protected_app_bypass_entries = merge(
     {},
     [
-      for k, v in local.protected_apps : {
-        for p in v.bypass_paths : "${k}:${p}" => {
-          app_key  = k
-          app_name = coalesce(v.name, k)
-          hostname = v.hostname
-          path     = p
+      for target_key, t in local.protected_app_targets : {
+        for p in t.bypass_paths : "${target_key}:${p}" => {
+          target_key   = target_key
+          display_name = t.display_name
+          hostname     = t.hostname
+          path         = p
         }
       }
     ]...
@@ -198,7 +226,7 @@ resource "cloudflare_zero_trust_access_application" "backup" {
 }
 
 # -----------------------------------------------------------------------------
-# アプリ固有の Cloudflare Access 保護（例: RoboPolice Web Dashboard）
+# 汎用アプリ向け Cloudflare Access 保護（var.access_protected_apps）
 # -----------------------------------------------------------------------------
 
 # アプリ固有の許可メールリストが指定された場合のみ個別ポリシーを作る（未指定は platform_admins を共有）。
@@ -221,8 +249,8 @@ resource "cloudflare_zero_trust_access_policy" "protected_app_admins" {
 }
 
 # Webhook / PubSubHubbub 等の外部コールバック用パスをエッジで Bypass するための共通ポリシー。
-# cloudflared トンネル側では完全一致（^/youtube/websub$）のみを Access 検証対象外とし、
-# それ以外の全パスは protected_apps の AUD で JWT 検証を強制する。
+# cloudflared トンネル側では bypass_paths に一致するパス（完全一致 ^/path$ または前方一致 ^/path/.*$）のみを
+# Access 検証対象外とし、それ以外の全パスは各ターゲット固有の AUD で JWT 検証を強制する。
 resource "cloudflare_zero_trust_access_policy" "public_bypass" {
   count = local.cloudflare_access_enabled && length(local.protected_app_bypass_entries) > 0 ? 1 : 0
 
@@ -236,10 +264,10 @@ resource "cloudflare_zero_trust_access_policy" "public_bypass" {
 }
 
 resource "cloudflare_zero_trust_access_application" "protected_apps" {
-  for_each = local.protected_apps
+  for_each = local.protected_app_targets
 
   account_id = var.cloudflare_account_id
-  name       = coalesce(each.value.name, each.key)
+  name       = each.value.display_name
   type       = "self_hosted"
 
   destinations = [{
@@ -254,7 +282,7 @@ resource "cloudflare_zero_trust_access_application" "protected_apps" {
   policies = [{
     id = (
       length(each.value.allowed_emails) > 0
-      ? cloudflare_zero_trust_access_policy.protected_app_admins[each.key].id
+      ? cloudflare_zero_trust_access_policy.protected_app_admins[each.value.app_key].id
       : cloudflare_zero_trust_access_policy.platform_admins[0].id
     )
     precedence = 1
@@ -265,7 +293,7 @@ resource "cloudflare_zero_trust_access_application" "protected_app_bypass" {
   for_each = local.protected_app_bypass_entries
 
   account_id           = var.cloudflare_account_id
-  name                 = "${each.value.app_name} Public Bypass (${each.value.path})"
+  name                 = "${each.value.display_name} Public Bypass (${each.value.path})"
   type                 = "self_hosted"
   app_launcher_visible = false
 

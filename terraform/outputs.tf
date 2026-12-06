@@ -32,3 +32,8 @@ output "app_velaux_webhook_secrets" {
   description = "Dev 自動デプロイ有効アプリごとの VelaUX Webhook トークン登録先 Secret Manager 名"
   value       = { for k, s in google_secret_manager_secret.app_velaux_webhook : k => s.secret_id }
 }
+
+output "access_protected_app_urls" {
+  description = "Cloudflare Access + cloudflared JWT 検証で保護されているアプリの公開 URL 一覧（protect_dev = true の場合は Dev URL も含む）"
+  value       = local.cloudflare_tunnel_enabled ? { for k, t in local.protected_app_targets : k => "https://${t.hostname}" } : {}
+}

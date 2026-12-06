@@ -68,20 +68,20 @@ locals {
   } : null
 
   # Cloudflare Access 保護対象アプリのトンネルルール（*.apps_domain より前に配置）。
-  # bypass_paths は完全一致（^/path$）のみ Access 検証なしで ingress-nginx へ流し、
-  # 同一ホストのその他すべてのパスは cloudflared 側でも Access JWT（aud_tag）を強制検証する。
+  # bypass_paths は完全一致（^/path$）または明示的前方一致（/path/* -> ^/path/.*$）のみ Access 検証なしで
+  # ingress-nginx へ流し、同一ホストのその他すべてのパスは cloudflared 側でも Access JWT（aud_tag）を強制検証する。
   protected_app_ingress_rules = flatten([
-    for k in sort(keys(local.protected_apps)) : concat(
+    for k in sort(keys(local.protected_app_targets)) : concat(
       [
-        for p in local.protected_apps[k].bypass_paths : {
-          hostname = local.protected_apps[k].hostname
-          path     = "^${p}$"
+        for p in local.protected_app_targets[k].bypass_paths : {
+          hostname = local.protected_app_targets[k].hostname
+          path     = endswith(p, "/*") ? "^${trimsuffix(p, "*")}.*$" : "^${p}$"
           service  = local.nginx_service
         }
       ],
       [
         {
-          hostname = local.protected_apps[k].hostname
+          hostname = local.protected_app_targets[k].hostname
           service  = local.nginx_service
           origin_request = {
             access = {
@@ -145,11 +145,14 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "main" {
       error_message = "platform_admin_emails または cloudflare_access_team_name が未設定です。Cloudflare Access 無しで管理画面（VelaUX / Headlamp / Backrest）のトンネル経路を構成することはできません。両方を設定してから apply してください。"
     }
     precondition {
-      condition = alltrue([
-        for v in values(var.access_protected_apps) :
-        !contains([var.velaux_hostname, var.dashboard_hostname, var.backup_hostname], v.hostname)
-      ])
-      error_message = "access_protected_apps の hostname にプラットフォーム予約ホスト名（velaux_hostname / dashboard_hostname / backup_hostname）は指定できません。"
+      condition = (
+        length(values(local.protected_app_targets)) == length(distinct([for t in values(local.protected_app_targets) : t.hostname])) &&
+        alltrue([
+          for t in values(local.protected_app_targets) :
+          !contains([var.velaux_hostname, var.dashboard_hostname, var.backup_hostname], t.hostname)
+        ])
+      )
+      error_message = "access_protected_apps の展開後ホスト名に重複、またはプラットフォーム予約ホスト名（velaux_hostname / dashboard_hostname / backup_hostname）との衝突があります。"
     }
   }
 

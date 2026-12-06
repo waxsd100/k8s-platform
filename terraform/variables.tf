@@ -394,16 +394,17 @@ variable "cloud_sql_client_apps" {
 variable "access_protected_apps" {
   type = map(object({
     name           = optional(string)
-    hostname       = string
+    hostname       = optional(string)
+    protect_dev    = optional(bool, false)
     bypass_paths   = optional(list(string), [])
     allowed_emails = optional(list(string), [])
   }))
-  description = "Application hostnames protected by Cloudflare Access (Zero Trust) and cloudflared origin JWT verification before routing to ingress-nginx. Empty allowed_emails reuses platform_admin_emails. Exact paths in bypass_paths (e.g. /youtube/websub) get a Cloudflare Access bypass application and an exact-path tunnel ingress rule without Access so webhooks/callbacks stay reachable."
+  description = "Map of application hosts protected by Cloudflare Access (Zero Trust) and cloudflared origin JWT verification before routing to ingress-nginx. Omitting hostname defaults to <key>.<apps_domain>. Setting protect_dev = true also protects dev-<key>.<apps_domain> with the same policy and bypass_paths. Empty allowed_emails reuses platform_admin_emails. bypass_paths supports exact paths (/youtube/websub) and prefix wildcards (/webhooks/*)."
   default = {
     robopolice = {
       name         = "RoboPolice Dashboard"
-      hostname     = "robopolice.wax100.io"
       bypass_paths = ["/youtube/websub"]
+      protect_dev  = true
     }
   }
 
@@ -413,14 +414,19 @@ variable "access_protected_apps" {
   }
 
   validation {
-    condition = (
-      length(values(var.access_protected_apps)) == length(distinct([for v in values(var.access_protected_apps) : v.hostname])) &&
-      alltrue([
-        for v in values(var.access_protected_apps) :
-        can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", v.hostname))
-      ])
-    )
-    error_message = "access_protected_apps の hostname は重複のない有効な FQDN（例: robopolice.wax100.io）で指定してください。"
+    condition = alltrue([
+      for _, v in var.access_protected_apps :
+      v.hostname == null || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", v.hostname))
+    ])
+    error_message = "access_protected_apps の hostname を明示する場合は有効な FQDN（例: robopolice.wax100.io）で指定してください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for k, v in var.access_protected_apps :
+      !v.protect_dev || (!startswith(k, "dev-") && (v.hostname == null || !startswith(v.hostname, "dev-")))
+    ])
+    error_message = "access_protected_apps で protect_dev = true を指定する場合、キーおよび hostname に dev- 接頭辞は付けられません。"
   }
 
   validation {
@@ -429,10 +435,13 @@ variable "access_protected_apps" {
       length(v.bypass_paths) == length(distinct(v.bypass_paths)) &&
       alltrue([
         for p in v.bypass_paths :
-        can(regex("^/[A-Za-z0-9/_-]+$", p)) && !endswith(p, "/")
+        !strcontains(p, "..") && !strcontains(p, "//") && (
+          (can(regex("^/[A-Za-z0-9/_-]+$", p)) && !endswith(p, "/")) ||
+          can(regex("^/[A-Za-z0-9/_-]+/\\*$", p))
+        )
       ])
     ])
-    error_message = "access_protected_apps の bypass_paths は末尾スラッシュなしの固定パス（例: /youtube/websub、正規表現メタ文字不可）で重複なく指定してください。"
+    error_message = "access_protected_apps の bypass_paths は完全一致パス（例: /youtube/websub）または前方一致パス（例: /webhooks/*）で重複なく指定してください。"
   }
 
   validation {
