@@ -281,7 +281,7 @@
               },
               {
                 "name": "WEB_DASHBOARD",
-                "value": "false"
+                "value": "true"
               },
               {
                 "name": "BOT_TOKEN",
@@ -469,7 +469,7 @@
                   "MESSAGE_HISTORY_DAYS": "0",
                   "PGDATABASE": "robo_police",
                   "PGUSER": "robo-police",
-                  "WEB_DASHBOARD": "false"
+                  "WEB_DASHBOARD": "true"
                 }
               },
               "type": "env"
@@ -714,8 +714,8 @@
                     }
                   }
                 },
-                "path": "/youtube/websub",
-                "pathType": "Exact"
+                "path": "/",
+                "pathType": "Prefix"
               }
             ]
           }
