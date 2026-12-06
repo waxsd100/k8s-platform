@@ -85,3 +85,26 @@ resource "google_project_iam_member" "readonly_viewer_roles" {
   role    = each.key
   member  = "serviceAccount:${google_service_account.readonly_viewer[0].email}"
 }
+
+# =============================================================================
+# 本番アプリから既存 Cloud SQL への接続権限（Workload Identity Federation 直接プリンシパル）
+#
+# 本番 Namespace (prod-<app>) の ServiceAccount "cloud-sql-proxy" に roles/cloudsql.client のみを
+# 付与する。静的 SA JSON キーも GSA の作成・借用アノテーションも不要。
+# =============================================================================
+resource "google_project_iam_member" "app_cloud_sql_client" {
+  for_each = toset(var.cloud_sql_client_apps)
+
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member = join("", [
+    "principal://iam.googleapis.com/projects/${data.google_project.project.number}",
+    "/locations/global/workloadIdentityPools/${var.project_id}.svc.id.goog",
+    "/subject/ns/prod-${each.key}/sa/cloud-sql-proxy",
+  ])
+
+  depends_on = [
+    google_project_service.enabled_apis,
+    google_container_cluster.primary,
+  ]
+}
