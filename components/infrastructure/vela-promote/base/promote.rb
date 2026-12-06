@@ -230,12 +230,15 @@ SAFE_REF_META_KEYS = %w[
 
 STRICT_BASE64_RE = /\A(?:[A-Za-z0-9+\/]{4})*(?:[A-Za-z0-9+\/]{2}==|[A-Za-z0-9+\/]{3}=)?\z/
 
+DEV_ONLY_MARKER_KEY = "wax100.io/dev-only"
+
 $dropped = Hash.new { |h, k| h[k] = [] }
 $dropped_externalname_services = []
 $downgraded_services = []
 $synthesized_expose_services = []
 $updated_component_expose_ports = []
 $stripped_external_revisions = []
+$skipped_dev_only_components = []
 $forced_secret_mount_only = []
 $gateway_secret_refs = Set.new
 $gateway_existing_services = [] # [svc_name, [ports]]
@@ -4585,8 +4588,28 @@ def sanitize_component_expose_and_traits!(comp, app_name, is_override: false)
   end
 end
 
-def clean_workflow_steps!(app_name, steps, stripped_topology_names, retained_policy_names)
+def dev_only_component?(comp)
+  return false unless comp.is_a?(Hash)
+
+  safe_array(comp["traits"]).any? do |t|
+    next false unless t.is_a?(Hash) && %w[annotations labels].include?(t["type"]) && t["properties"].is_a?(Hash)
+
+    val = t["properties"][DEV_ONLY_MARKER_KEY]
+    val == true || (val.is_a?(String) && val.strip.casecmp?("true"))
+  end
+end
+
+def clean_workflow_steps!(app_name, steps, stripped_policy_names, retained_policy_names, dev_only_names = Set.new)
   return unless steps.is_a?(Array)
+
+  unless dev_only_names.empty?
+    steps.reject! do |st|
+      next false unless st.is_a?(Hash) && st["type"] == "apply-component" && st["properties"].is_a?(Hash)
+
+      comp_ref = non_empty_str(st["properties"]["component"])
+      comp_ref && dev_only_names.include?(comp_ref)
+    end
+  end
 
   steps.each do |st|
     next unless st.is_a?(Hash)
@@ -4600,7 +4623,7 @@ def clean_workflow_steps!(app_name, steps, stripped_topology_names, retained_pol
           sprops.delete("inlinePolicies")
         end
         if sprops["policies"].is_a?(Array)
-          sprops["policies"] -= stripped_topology_names.to_a
+          sprops["policies"] -= stripped_policy_names.to_a
           undeclared = sprops["policies"].reject { |pn| retained_policy_names.include?(pn) }
           unless undeclared.empty?
             abort "Application/#{redact_secret_label(app_name)} の workflow step deploy が spec.policies に存在しない外部ポリシーを参照しています: #{undeclared.map { |pn| redact_secret_label(pn) }.join(', ')}"
@@ -4610,7 +4633,9 @@ def clean_workflow_steps!(app_name, steps, stripped_topology_names, retained_pol
       end
       st.delete("properties") if sprops.empty?
     end
-    clean_workflow_steps!(app_name, st["subSteps"], stripped_topology_names, retained_policy_names) if st["subSteps"].is_a?(Array)
+    if st["subSteps"].is_a?(Array)
+      clean_workflow_steps!(app_name, st["subSteps"], stripped_policy_names, retained_policy_names, dev_only_names)
+    end
   end
 end
 
@@ -4649,7 +4674,42 @@ def clean_application!(app)
   clean_annotations_hash!(meta)
   clean_labels_hash!(meta)
 
+  kept_components = []
+  dev_only_names = Set.new
+  dev_only_outputs = Set.new
   spec["components"].each do |comp|
+    if dev_only_component?(comp)
+      cname = non_empty_str(comp["name"])
+      dev_only_names << cname if cname
+      $skipped_dev_only_components << "#{app_name}/#{cname || '(unnamed)'}"
+      safe_array(comp["outputs"]).each do |out|
+        oname = out.is_a?(Hash) ? non_empty_str(out["name"]) : nil
+        dev_only_outputs << oname if oname
+      end
+      next
+    end
+    kept_components << comp
+  end
+  return nil if kept_components.empty?
+
+  unless dev_only_outputs.empty?
+    kept_components.each do |comp|
+      safe_array(comp["inputs"]).each do |inp|
+        from_key = inp.is_a?(Hash) ? non_empty_str(inp["from"]) : nil
+        next unless from_key && dev_only_outputs.include?(from_key)
+
+        abort "Application/#{redact_secret_label(app_name)} の component/#{redact_secret_label(comp['name'])} が " \
+              "#{DEV_ONLY_MARKER_KEY} コンポーネントの output (#{redact_secret_label(from_key)}) を inputs で参照しています"
+      end
+    end
+  end
+
+  spec["components"] = kept_components
+  spec["components"].each do |comp|
+    if !dev_only_names.empty? && comp["dependsOn"].is_a?(Array)
+      comp["dependsOn"] = comp["dependsOn"].reject { |dep| dep.is_a?(String) && dev_only_names.include?(dep) }
+      comp.delete("dependsOn") if comp["dependsOn"].empty?
+    end
     if comp.key?("externalRevision")
       $stripped_external_revisions << "#{app_name}/#{comp['name']}"
       comp.delete("externalRevision")
@@ -4657,27 +4717,63 @@ def clean_application!(app)
     sanitize_component_expose_and_traits!(comp, app_name, is_override: false)
   end
 
-  stripped_topology_names = Set.new
+  stripped_policy_names = Set.new
   retained_policy_names = Set.new
   if spec["policies"].is_a?(Array)
     kept_policies = []
     spec["policies"].each do |pol|
+      pname = non_empty_str(pol["name"])
       if pol["type"] == "topology"
-        pname = non_empty_str(pol["name"])
-        stripped_topology_names << pname if pname
+        stripped_policy_names << pname if pname
         next
       elsif pol["type"] == "override" && pol["properties"].is_a?(Hash)
-        safe_array(pol["properties"]["components"]).each do |oc|
-          if oc.is_a?(Hash) && oc.key?("externalRevision")
-            oc_name = non_empty_str(oc["name"]) || "(override)"
-            $stripped_external_revisions << "#{app_name}/override/#{oc_name}"
-            oc.delete("externalRevision")
+        pprops = pol["properties"]
+        if !dev_only_names.empty? && pprops["selector"].is_a?(Array) && !pprops["selector"].empty?
+          pprops["selector"] = pprops["selector"].reject { |s| s.is_a?(String) && dev_only_names.include?(s) }
+          if pprops["selector"].empty?
+            stripped_policy_names << pname if pname
+            next
           end
-          sanitize_component_expose_and_traits!(oc, app_name, is_override: true)
         end
-        pol.delete("properties") if pol["properties"].empty?
+        if pprops["components"].is_a?(Array)
+          had_comps = !pprops["components"].empty?
+          unless dev_only_names.empty?
+            pprops["components"] = pprops["components"].reject do |oc|
+              oc.is_a?(Hash) && non_empty_str(oc["name"]) && dev_only_names.include?(oc["name"])
+            end
+            if had_comps && pprops["components"].empty?
+              stripped_policy_names << pname if pname
+              next
+            end
+          end
+          pprops["components"].each do |oc|
+            if oc.is_a?(Hash) && oc.key?("externalRevision")
+              oc_name = non_empty_str(oc["name"]) || "(override)"
+              $stripped_external_revisions << "#{app_name}/override/#{oc_name}"
+              oc.delete("externalRevision")
+            end
+            sanitize_component_expose_and_traits!(oc, app_name, is_override: true)
+          end
+        end
+        pol.delete("properties") if pprops.empty?
+      elsif !dev_only_names.empty? && pol["properties"].is_a?(Hash) && pol["properties"]["rules"].is_a?(Array)
+        rules = pol["properties"]["rules"]
+        had_rules = !rules.empty?
+        filtered_rules = []
+        rules.each do |r|
+          if r.is_a?(Hash) && r["selector"].is_a?(Hash) && r["selector"]["componentNames"].is_a?(Array)
+            had_cn = !r["selector"]["componentNames"].empty?
+            r["selector"]["componentNames"] = r["selector"]["componentNames"].reject { |cn| cn.is_a?(String) && dev_only_names.include?(cn) }
+            next if had_cn && r["selector"]["componentNames"].empty?
+          end
+          filtered_rules << r
+        end
+        if had_rules && filtered_rules.empty?
+          stripped_policy_names << pname if pname
+          next
+        end
+        pol["properties"]["rules"] = filtered_rules
       end
-      pname = non_empty_str(pol["name"])
       retained_policy_names << pname if pname
       kept_policies << pol
     end
@@ -4689,7 +4785,7 @@ def clean_application!(app)
   end
 
   if (wf = spec["workflow"]).is_a?(Hash)
-    clean_workflow_steps!(app_name, wf["steps"], stripped_topology_names, retained_policy_names)
+    clean_workflow_steps!(app_name, wf["steps"], stripped_policy_names, retained_policy_names, dev_only_names)
     if trivial_default_deploy_workflow?(wf)
       spec.delete("workflow")
     else
@@ -6580,6 +6676,12 @@ unless unscaled_targets.empty?
 end
 
 # --- 持ち込まなかったもの / 変えたもの ---
+unless $skipped_dev_only_components.empty?
+  notes << "- **Dev 専用コンポーネントを本番昇格から除外しました**（#{$skipped_dev_only_components.uniq.map { |n| "`#{n}`" }.join(', ')}）。" \
+           "`annotations` / `labels` トレイトに `#{DEV_ONLY_MARKER_KEY}: \"true\"` が付いています（依存元の `dependsOn` やポリシー参照からも自動除去済み）。" \
+           "本番で外部 DB（Cloud SQL Auth Proxy 等）に差し替える場合は `overlays/production/` に配置してください。"
+end
+
 unless $dropped_externalname_services.empty?
   notes << "- **ExternalName 型の expose trait を除外しました**（#{$dropped_externalname_services.uniq.map { |n| "`#{n}`" }.join(', ')}）。" \
            "本番ではクラスタ外・他 Namespace への暗黙の転送（ExternalName）を禁止しています。"
