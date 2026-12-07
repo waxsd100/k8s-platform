@@ -9,7 +9,7 @@ resources:
   - ../../components/infrastructure/namespaces
   - ../../components/infrastructure/cloudflared/base
   - ../../components/infrastructure/nginx-ingress/base
-  - ../../components/infrastructure/velaux/overlays/production
+  - ../../components/infrastructure/velaux/base
   - ../../components/infrastructure/vela-promote/base
   - ../../components/infrastructure/backup/base
   - ../../components/infrastructure/backup/cluster-resources

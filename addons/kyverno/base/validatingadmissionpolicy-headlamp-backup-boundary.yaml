@@ -253,13 +253,14 @@ spec:
               variables.targetName.startsWith('db-backup-') ||
               variables.targetName.startsWith('manifest-backup-') ||
               variables.targetName.startsWith('pvc-backup-') ||
+              variables.targetName.startsWith('pvcb-') ||
               variables.targetName.startsWith('backup-watchdog-')
             )
           )
         )
       message: >-
         infra Namespace でバックアップ専用 SA・GCS FUSE リポジトリボリュームを直接使うワークロードの作成や、
-        バックアップ用 Pod（rest-server / restic-maintenance / db-backup / pvc-backup / backup-watchdog 等）への
+        バックアップ用 Pod（rest-server / restic-maintenance / db-backup / pvc-backup / pvcb / backup-watchdog 等）への
         exec / attach / ephemeralcontainers は禁止されています。
 ---
 apiVersion: admissionregistration.k8s.io/v1

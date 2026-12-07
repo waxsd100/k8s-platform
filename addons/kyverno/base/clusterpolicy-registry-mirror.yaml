@@ -22,6 +22,14 @@ spec:
   #       webhookConfiguration 側に書く。
   webhookConfiguration:
     failurePolicy: Ignore
+    matchConditions:
+      - name: exclude-config-sync-namespaces
+        expression: >-
+          !(request.namespace in [
+            'config-management-system',
+            'config-management-monitoring',
+            'resource-group-system'
+          ])
   background: false # 既存の稼働リソースへの Mutation を防止
   rules:
     # NOTE: foreach の list には必ず || `[]` を付ける。付けないと initContainers を

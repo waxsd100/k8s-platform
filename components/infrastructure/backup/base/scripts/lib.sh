@@ -13,10 +13,28 @@ esac
 
 failed=0
 done_count=0
+wait_pid=""
 
 error() {
   echo "ERROR: $*"
   failed=1
+}
+
+# フォアグラウンド実行中は Bash が SIGTERM/SIGINT の trap 実行をコマンド終了まで遅らせるため、
+# バックグラウンド + wait で実行中の子プロセス（およびその孫プロセス）を即座に終了させて回収する。
+reap_wait_pid() {
+  local child children=()
+  if [ -n "${wait_pid}" ]; then
+    if [ -r "/proc/${wait_pid}/task/${wait_pid}/children" ]; then
+      read -r -a children < "/proc/${wait_pid}/task/${wait_pid}/children" 2> /dev/null || true
+      for child in "${children[@]}"; do
+        kill -TERM "${child}" 2> /dev/null || true
+      done
+    fi
+    kill -TERM "${wait_pid}" 2> /dev/null || true
+    wait "${wait_pid}" 2> /dev/null || true
+    wait_pid=""
+  fi
 }
 
 # リポジトリが無ければ作る（初回だけ）。restic は「リポジトリが無い」を終了コード 10 で返す。

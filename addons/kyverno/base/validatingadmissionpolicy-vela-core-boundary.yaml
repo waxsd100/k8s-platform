@@ -116,6 +116,57 @@ spec:
             )
           )
         )
+    # sourcedefinition.oam.dev/name ラベルを持ち、かつ Config Sync 管理下でないオブジェクト判定（Secret / Config 共通）
+    - name: isNonManagedSourceOwned
+      expression: >-
+        (
+          request.operation == 'DELETE'
+            ? (
+                oldObject != null &&
+                type(oldObject) == type({}) &&
+                has(oldObject.metadata) &&
+                type(oldObject.metadata) == type({}) &&
+                has(oldObject.metadata.labels) &&
+                type(oldObject.metadata.labels) == type({}) &&
+                'sourcedefinition.oam.dev/name' in oldObject.metadata.labels &&
+                type(oldObject.metadata.labels['sourcedefinition.oam.dev/name']) == string &&
+                oldObject.metadata.labels['sourcedefinition.oam.dev/name'] != ''
+              )
+            : (
+                !variables.hasGenerateName &&
+                object != null &&
+                type(object) == type({}) &&
+                has(object.metadata) &&
+                type(object.metadata) == type({}) &&
+                has(object.metadata.labels) &&
+                type(object.metadata.labels) == type({}) &&
+                'sourcedefinition.oam.dev/name' in object.metadata.labels &&
+                type(object.metadata.labels['sourcedefinition.oam.dev/name']) == string &&
+                object.metadata.labels['sourcedefinition.oam.dev/name'] != ''
+              )
+        ) &&
+        !(
+          oldObject != null &&
+          type(oldObject) == type({}) &&
+          has(oldObject.metadata) &&
+          type(oldObject.metadata) == type({}) &&
+          has(oldObject.metadata.labels) &&
+          type(oldObject.metadata.labels) == type({}) &&
+          'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+          type(oldObject.metadata.labels['app.kubernetes.io/managed-by']) == string &&
+          oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'configmanagement.gke.io'
+        ) &&
+        !(
+          object != null &&
+          type(object) == type({}) &&
+          has(object.metadata) &&
+          type(object.metadata) == type({}) &&
+          has(object.metadata.labels) &&
+          type(object.metadata.labels) == type({}) &&
+          'app.kubernetes.io/managed-by' in object.metadata.labels &&
+          type(object.metadata.labels['app.kubernetes.io/managed-by']) == string &&
+          object.metadata.labels['app.kubernetes.io/managed-by'] == 'configmanagement.gke.io'
+        )
     # vela-system 内で vela-core の起動・運用に必須の最小操作のみ許可
     # （Config Sync 管理下の VelaQL ビュー / UI スキーマ、VelaUX の apiserver-lock / dex-config、
     #  kubevela-vela-core-admission への SA トークン偽装、不正な VelaQL ビュー ConfigMap 作成、
@@ -147,54 +198,7 @@ spec:
               (
                 request.operation in ['CREATE', 'UPDATE', 'DELETE'] &&
                 variables.targetName != 'kubevela-vela-core-admission' &&
-                (
-                  request.operation == 'DELETE'
-                    ? (
-                        oldObject != null &&
-                        type(oldObject) == type({}) &&
-                        has(oldObject.metadata) &&
-                        type(oldObject.metadata) == type({}) &&
-                        has(oldObject.metadata.labels) &&
-                        type(oldObject.metadata.labels) == type({}) &&
-                        'sourcedefinition.oam.dev/name' in oldObject.metadata.labels &&
-                        type(oldObject.metadata.labels['sourcedefinition.oam.dev/name']) == string &&
-                        oldObject.metadata.labels['sourcedefinition.oam.dev/name'] != ''
-                      )
-                    : (
-                        !variables.hasGenerateName &&
-                        object != null &&
-                        type(object) == type({}) &&
-                        has(object.metadata) &&
-                        type(object.metadata) == type({}) &&
-                        has(object.metadata.labels) &&
-                        type(object.metadata.labels) == type({}) &&
-                        'sourcedefinition.oam.dev/name' in object.metadata.labels &&
-                        type(object.metadata.labels['sourcedefinition.oam.dev/name']) == string &&
-                        object.metadata.labels['sourcedefinition.oam.dev/name'] != ''
-                      )
-                ) &&
-                !(
-                  oldObject != null &&
-                  type(oldObject) == type({}) &&
-                  has(oldObject.metadata) &&
-                  type(oldObject.metadata) == type({}) &&
-                  has(oldObject.metadata.labels) &&
-                  type(oldObject.metadata.labels) == type({}) &&
-                  'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
-                  type(oldObject.metadata.labels['app.kubernetes.io/managed-by']) == string &&
-                  oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'configmanagement.gke.io'
-                ) &&
-                !(
-                  object != null &&
-                  type(object) == type({}) &&
-                  has(object.metadata) &&
-                  type(object.metadata) == type({}) &&
-                  has(object.metadata.labels) &&
-                  type(object.metadata.labels) == type({}) &&
-                  'app.kubernetes.io/managed-by' in object.metadata.labels &&
-                  type(object.metadata.labels['app.kubernetes.io/managed-by']) == string &&
-                  object.metadata.labels['app.kubernetes.io/managed-by'] == 'configmanagement.gke.io'
-                )
+                variables.isNonManagedSourceOwned
               )
             ) &&
             (
@@ -327,54 +331,7 @@ spec:
             request.resource.resource in ['configs', 'configtemplates'] &&
             variables.reqSubResource == '' &&
             request.operation in ['CREATE', 'UPDATE', 'DELETE'] &&
-            (
-              request.operation == 'DELETE'
-                ? (
-                    oldObject != null &&
-                    type(oldObject) == type({}) &&
-                    has(oldObject.metadata) &&
-                    type(oldObject.metadata) == type({}) &&
-                    has(oldObject.metadata.labels) &&
-                    type(oldObject.metadata.labels) == type({}) &&
-                    'sourcedefinition.oam.dev/name' in oldObject.metadata.labels &&
-                    type(oldObject.metadata.labels['sourcedefinition.oam.dev/name']) == string &&
-                    oldObject.metadata.labels['sourcedefinition.oam.dev/name'] != ''
-                  )
-                : (
-                    !variables.hasGenerateName &&
-                    object != null &&
-                    type(object) == type({}) &&
-                    has(object.metadata) &&
-                    type(object.metadata) == type({}) &&
-                    has(object.metadata.labels) &&
-                    type(object.metadata.labels) == type({}) &&
-                    'sourcedefinition.oam.dev/name' in object.metadata.labels &&
-                    type(object.metadata.labels['sourcedefinition.oam.dev/name']) == string &&
-                    object.metadata.labels['sourcedefinition.oam.dev/name'] != ''
-                  )
-            ) &&
-            !(
-              oldObject != null &&
-              type(oldObject) == type({}) &&
-              has(oldObject.metadata) &&
-              type(oldObject.metadata) == type({}) &&
-              has(oldObject.metadata.labels) &&
-              type(oldObject.metadata.labels) == type({}) &&
-              'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
-              type(oldObject.metadata.labels['app.kubernetes.io/managed-by']) == string &&
-              oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'configmanagement.gke.io'
-            ) &&
-            !(
-              object != null &&
-              type(object) == type({}) &&
-              has(object.metadata) &&
-              type(object.metadata) == type({}) &&
-              has(object.metadata.labels) &&
-              type(object.metadata.labels) == type({}) &&
-              'app.kubernetes.io/managed-by' in object.metadata.labels &&
-              type(object.metadata.labels['app.kubernetes.io/managed-by']) == string &&
-              object.metadata.labels['app.kubernetes.io/managed-by'] == 'configmanagement.gke.io'
-            )
+            variables.isNonManagedSourceOwned
           )
         )
     # クラスタスコープ操作の厳格許可リスト（ResourceTracker、自前 Webhook UPDATE、非変更の権限確認 API のみ）

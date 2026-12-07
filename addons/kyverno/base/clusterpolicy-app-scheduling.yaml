@@ -39,6 +39,7 @@ spec:
   # 条件は API サーバーが評価する（Kyverno が落ちていても対象外は素通しになる）。
   # NOTE: 下の exclude と同じ一覧を保つこと。
   webhookConfiguration:
+    failurePolicy: Fail
     matchConditions:
       - name: only-app-namespaces
         expression: >-

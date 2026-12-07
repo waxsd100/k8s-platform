@@ -47,15 +47,18 @@ spec:
         any:
           - resources:
               namespaces:
+                # GKE / Kubernetes のシステム
                 - kube-system
                 - kube-node-lease
                 - kube-public
                 - gke-*
                 - gmp-system
                 - gmp-public
+                # Config Sync
                 - config-management-system
                 - config-management-monitoring
                 - resource-group-system
+                # 本リポジトリが管理するプラットフォーム構成要素
                 - infra
                 - external-secrets
                 - kyverno
@@ -257,15 +260,18 @@ spec:
         any:
           - resources:
               namespaces:
+                # GKE / Kubernetes のシステム
                 - kube-system
                 - kube-node-lease
                 - kube-public
                 - gke-*
                 - gmp-system
                 - gmp-public
+                # Config Sync
                 - config-management-system
                 - config-management-monitoring
                 - resource-group-system
+                # 本リポジトリが管理するプラットフォーム構成要素
                 - infra
                 - external-secrets
                 - kyverno

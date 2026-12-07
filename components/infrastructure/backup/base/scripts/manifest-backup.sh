@@ -19,31 +19,16 @@ excluded_namespaces=${EXCLUDED_NAMESPACES:-}
 kinds=${KINDS:-applications.core.oam.dev,deployment,statefulset,daemonset,cronjob,service,ingress,configmap,pvc,hpa,serviceaccount,networkpolicy}
 mkdir -p "${work}"
 
-wait_pid=""
-
 # shellcheck disable=SC2317
 cleanup_velaux() {
   rm -rf "${velaux_work}"
 }
 
-# フォアグラウンド実行中は Bash が SIGTERM/SIGINT の trap 実行をコマンド終了まで遅らせるため、
-# 長時間かかる restic 送信や velaux-store 取得はバックグラウンド + wait で実行し、
-# Kubelet からの PID 1 宛て SIGTERM で即座に子プロセスを止めて一時ファイルを削除する。
 # shellcheck disable=SC2317
 on_signal() {
-  local code=$1 child children=()
+  local code=$1
   trap '' INT TERM
-  if [ -n "${wait_pid}" ]; then
-    if [ -r "/proc/${wait_pid}/task/${wait_pid}/children" ]; then
-      read -r -a children < "/proc/${wait_pid}/task/${wait_pid}/children" 2> /dev/null || true
-      for child in "${children[@]}"; do
-        kill -TERM "${child}" 2> /dev/null || true
-      done
-    fi
-    kill -TERM "${wait_pid}" 2> /dev/null || true
-    wait "${wait_pid}" 2> /dev/null || true
-    wait_pid=""
-  fi
+  reap_wait_pid
   cleanup_velaux
   exit "${code}"
 }

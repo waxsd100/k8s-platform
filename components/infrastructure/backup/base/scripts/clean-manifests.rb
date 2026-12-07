@@ -9,6 +9,7 @@
 require "json"
 require "set"
 require "yaml"
+require_relative "common"
 
 VOLATILE_METADATA = %w[
   resourceVersion uid creationTimestamp generation selfLink managedFields
@@ -27,24 +28,6 @@ VOLATILE_ANNOTATIONS = %w[
 ].freeze
 VOLATILE_ANNOTATION_PREFIXES = /\A(?:(?:pv|volume|volume\.beta)\.kubernetes\.io|config(?:sync|management)\.gke\.io)\//
 KYVERNO_NETWORK_POLICIES = %w[environment-isolation dev-access-relay dev-to-dev].freeze
-
-def safe_dig(obj, *keys)
-  cur = obj
-  keys.each do |k|
-    return nil unless cur.is_a?(Hash)
-
-    cur = cur[k]
-  end
-  cur
-end
-
-def safe_hash(val)
-  val.is_a?(Hash) ? val : {}
-end
-
-def safe_array(val)
-  val.is_a?(Array) ? val : []
-end
 
 def generated_resource?(obj, vela_apps)
   kind = obj["kind"]

@@ -103,9 +103,26 @@ spec:
                 - ValidatingAdmissionPolicyBinding
                 - kyverno.io/v1/ClusterPolicy
                 - kyverno.io/v1/Policy
+                - kyverno.io/v2/PolicyException
+                - kyverno.io/v2/CleanupPolicy
+                - kyverno.io/v2/ClusterCleanupPolicy
+                - policies.kyverno.io/v1/DeletingPolicy
+                - policies.kyverno.io/v1/ValidatingPolicy
+                - policies.kyverno.io/v1/MutatingPolicy
+                - policies.kyverno.io/v1/GeneratingPolicy
+                - policies.kyverno.io/v1/ImageValidatingPolicy
+                - policies.kyverno.io/v1/PolicyException
+                - policies.kyverno.io/v1/NamespacedDeletingPolicy
+                - policies.kyverno.io/v1/NamespacedValidatingPolicy
+                - policies.kyverno.io/v1/NamespacedMutatingPolicy
+                - policies.kyverno.io/v1/NamespacedGeneratingPolicy
+                - policies.kyverno.io/v1/NamespacedImageValidatingPolicy
                 - external-secrets.io/v1/ExternalSecret
+                - external-secrets.io/v1/ClusterExternalSecret
                 - external-secrets.io/v1/SecretStore
                 - external-secrets.io/v1/ClusterSecretStore
+                - external-secrets.io/v1alpha1/PushSecret
+                - external-secrets.io/v1alpha1/ClusterPushSecret
             subjects:
               - kind: ServiceAccount
                 name: kubevela-vela-core

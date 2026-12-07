@@ -33,6 +33,7 @@ configMapGenerator:
   - name: backup-scripts
     files:
       - scripts/lib.sh
+      - scripts/common.rb
       - scripts/targets.rb
       - scripts/db-backup.sh
       - scripts/manifest-backup.sh

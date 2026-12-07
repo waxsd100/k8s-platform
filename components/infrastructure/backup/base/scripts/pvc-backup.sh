@@ -20,7 +20,6 @@ label='wax100.io/pvc-backup=true'
 
 current_ns=""
 current_name=""
-wait_pid=""
 shutting_down=0
 
 # フォアグラウンド実行中は Bash が SIGTERM/SIGINT の trap 実行をコマンド終了まで遅らせるため、
@@ -129,20 +128,10 @@ cleanup_current() {
 
 # shellcheck disable=SC2317
 on_signal() {
-  local code=$1 child children=()
+  local code=$1
   shutting_down=1
   trap '' INT TERM
-  if [ -n "${wait_pid}" ]; then
-    if [ -r "/proc/${wait_pid}/task/${wait_pid}/children" ]; then
-      read -r -a children < "/proc/${wait_pid}/task/${wait_pid}/children" 2> /dev/null || true
-      for child in "${children[@]}"; do
-        kill -TERM "${child}" 2> /dev/null || true
-      done
-    fi
-    kill -TERM "${wait_pid}" 2> /dev/null || true
-    wait "${wait_pid}" 2> /dev/null || true
-    wait_pid=""
-  fi
+  reap_wait_pid
   cleanup_current
   exit "${code}"
 }
@@ -225,7 +214,7 @@ targets=$(ruby "${scripts_dir}/targets.rb" pvc "${work}/pvcs.json" "${work}/pods
 }
 rm -f "${work}/pvcs.json" "${work}/pods.json" "${work}/pvs.json"
 
-while read -r state ns pvc _sc; do
+while read -r state ns pvc; do
   [ -n "${ns}" ] || continue
   echo "== ${ns}/${pvc}"
   case "${state}" in

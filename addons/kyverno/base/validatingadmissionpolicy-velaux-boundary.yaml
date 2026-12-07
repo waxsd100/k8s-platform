@@ -21,15 +21,16 @@
 #        vela-system の ConfigMap/velaux-configuration CREATE/UPDATE〔公式 7 キーのみ〕、
 #        vela-system の ConfigMap/vela-addon-registry CREATE/UPDATE〔registries キーのみ・ラベル不変〕、
 #        velaux-store の ConfigMap CRUD）
-#     2. クラスタ全体リソースは Dev Namespace の CREATE/UPDATE と自己権限確認のみ許可
-#     3. 特権 26 API グループ・NetworkPolicy・Secret（dex-config CREATE を除く）・
-#        KubeVela Definition 群・危険なサブリソース（serviceaccounts/token・pods/exec 等）と
-#        全 CONNECT 操作を拒否
+#     2. クラスタ全体リソースは Dev Namespace の CREATE/UPDATE、非昇格 Dev Namespace の DELETE、
+#        および自己権限確認のみ許可
+#     3. 特権 26 API グループ・NetworkPolicy・Secret（vela-system 設定用および Dev Namespace 内の
+#        非 SA トークン Secret を除く）・KubeVela Definition 群・危険なサブリソース
+#        （serviceaccounts/token・pods/exec 等）と全 CONNECT 操作を拒否
 #     4. Dev Namespace の作成・更新ルール（usage.oam.dev/runtime=target または
 #        usage.oam.dev/control-plane=env 必須、既存 Dev の runtime=target 剥奪禁止、
 #        未管理 Namespace の乗っ取り更新禁止、wax100.io/promote・wax100.io/sandbox・
 #        wax100.io/environment・app.kubernetes.io/managed-by・kubernetes.io/metadata.name 偽装禁止）
-#     5. RoleBinding 書込の 4 不変条件（rbac.yaml:158-168 の必須 M2 契約）と
+#     5. RoleBinding 書込の 4 不変条件（rbac.yaml:160-170 の必須 M2 契約）と
 #        任意 Role / ClusterRole / ClusterRoleBinding の全面禁止
 # =============================================================================
 apiVersion: admissionregistration.k8s.io/v1
@@ -141,6 +142,26 @@ spec:
         !variables.hasGenerateName &&
         variables.objName == 'apiserver-lock' &&
         (variables.reqName == '' || variables.reqName == 'apiserver-lock')
+    # SA トークン発行型 Secret への悪用を防ぐ共通チェック
+    - name: isNonServiceAccountTokenSecret
+      expression: >-
+        object != null &&
+        type(object) == type({}) &&
+        !(
+          has(object.type) &&
+          object.type != null &&
+          (type(object.type) != string || object.type == 'kubernetes.io/service-account-token')
+        ) &&
+        !(
+          has(object.metadata) &&
+          type(object.metadata) == type({}) &&
+          has(object.metadata.annotations) &&
+          object.metadata.annotations != null &&
+          (
+            type(object.metadata.annotations) != type({}) ||
+            'kubernetes.io/service-account.name' in object.metadata.annotations
+          )
+        )
     # 例外 2: vela-system 内の VelaUX 設定用 Secret (Global Configs / Image Registry / dex-config 等) の CRUD
     # （vela-core の Webhook TLS 鍵 kubevela-vela-core-admission の書換・削除および
     #   SA トークン発行型 Secret への悪用は引き続き拒否する）
@@ -155,25 +176,7 @@ spec:
         variables.reqName != 'kubevela-vela-core-admission' &&
         (
           request.operation == 'DELETE' ||
-          (
-            object != null &&
-            type(object) == type({}) &&
-            !(
-              has(object.type) &&
-              object.type != null &&
-              (type(object.type) != string || object.type == 'kubernetes.io/service-account-token')
-            ) &&
-            !(
-              has(object.metadata) &&
-              type(object.metadata) == type({}) &&
-              has(object.metadata.annotations) &&
-              object.metadata.annotations != null &&
-              (
-                type(object.metadata.annotations) != type({}) ||
-                'kubernetes.io/service-account.name' in object.metadata.annotations
-              )
-            )
-          )
+          variables.isNonServiceAccountTokenSecret
         )
     # 例外 2b: Dev Namespace (usage.oam.dev/runtime=target) 内のアプリ用 Secret CRUD
     # （SA トークン発行型 Secret への悪用は拒否する）
@@ -186,25 +189,7 @@ spec:
         request.operation in ['CREATE', 'UPDATE', 'DELETE'] &&
         (
           request.operation == 'DELETE' ||
-          (
-            object != null &&
-            type(object) == type({}) &&
-            !(
-              has(object.type) &&
-              object.type != null &&
-              (type(object.type) != string || object.type == 'kubernetes.io/service-account-token')
-            ) &&
-            !(
-              has(object.metadata) &&
-              type(object.metadata) == type({}) &&
-              has(object.metadata.annotations) &&
-              object.metadata.annotations != null &&
-              (
-                type(object.metadata.annotations) != type({}) ||
-                'kubernetes.io/service-account.name' in object.metadata.annotations
-              )
-            )
-          )
+          variables.isNonServiceAccountTokenSecret
         )
     # 例外 3: velaux-store 内の kubeapi データストア ConfigMap の CRUD (InitAdmin 時の pj-production UPDATE を含む)
     - name: isAllowedVelauxStoreConfigMap
@@ -456,7 +441,8 @@ spec:
         実行することはできません。
 
     # 3. 特権 26 API グループ・NetworkPolicy・KubeVela Definition / Revision 群・
-    #    Secret（dex-config CREATE を除く）・危険なサブリソース（serviceaccounts/token・pods/exec 等）を拒否する
+    #    Secret（vela-system 設定用および Dev Namespace 内の非 SA トークン Secret を除く）・
+    #    危険なサブリソース（serviceaccounts/token・pods/exec 等）を拒否する
     - expression: >-
         !(request.resource.group in [
           'admissionregistration.k8s.io',
@@ -672,7 +658,7 @@ spec:
         Dev Namespace のみ作成・更新でき、usage.oam.dev/runtime=target の剥奪・既存未管理 Namespace の採用・
         システムラベル（wax100.io/*・app.kubernetes.io/managed-by・kubernetes.io/metadata.name 等）の偽装はできません。
 
-    # 5. RBAC 書込制限（rbac.yaml:158-168 の必須 4 不変条件による bind 自己昇格防止）:
+    # 5. RBAC 書込制限（rbac.yaml:160-170 の必須 4 不変条件による bind 自己昇格防止）:
     #    - Role / ClusterRole / ClusterRoleBinding は全面禁止
     #    - RoleBinding は Dev Namespace (usage.oam.dev/runtime=target) 内の
     #      kubevela:writer:binding (-> ClusterRole/kubevela:writer) または
