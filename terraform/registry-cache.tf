@@ -8,6 +8,18 @@
 # 目的: Docker Hub 等のレート制限回避と、ノードでのイメージ取得の高速化。
 # =============================================================================
 
+locals {
+  # キャッシュ済みイメージの保持期限（60 日経過したものを削除。再 pull 時は上流から再キャッシュされる）
+  registry_cache_ttl = "5184000s"
+
+  # カスタム上流を持つリモートリポジトリ
+  custom_registry_caches = {
+    "ghcr-cache" = "https://ghcr.io"
+    "quay-cache" = "https://quay.io"
+    "k8s-cache"  = "https://registry.k8s.io"
+  }
+}
+
 resource "google_artifact_registry_repository" "docker_hub_cache" {
   repository_id = "docker-hub-cache"
   location      = var.region
@@ -30,20 +42,11 @@ resource "google_artifact_registry_repository" "docker_hub_cache" {
     action = "DELETE"
     condition {
       tag_state  = "ANY"
-      older_than = "5184000s"
+      older_than = local.registry_cache_ttl
     }
   }
 
   depends_on = [google_project_service.enabled_apis]
-}
-
-locals {
-  # カスタム上流を持つリモートリポジトリ
-  custom_registry_caches = {
-    "ghcr-cache" = "https://ghcr.io"
-    "quay-cache" = "https://quay.io"
-    "k8s-cache"  = "https://registry.k8s.io"
-  }
 }
 
 resource "google_artifact_registry_repository" "custom_caches" {
@@ -72,7 +75,7 @@ resource "google_artifact_registry_repository" "custom_caches" {
     action = "DELETE"
     condition {
       tag_state  = "ANY"
-      older_than = "5184000s"
+      older_than = local.registry_cache_ttl
     }
   }
 

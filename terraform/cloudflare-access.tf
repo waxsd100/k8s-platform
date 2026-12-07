@@ -21,6 +21,34 @@ locals {
     var.cloudflare_access_team_name != ""
   )
 
+  # IdP が 1 つに決まっているときだけ、選択画面を挟まずに直接認証へ飛ばす
+  access_allowed_idps     = length(var.cloudflare_access_allowed_idps) > 0 ? var.cloudflare_access_allowed_idps : null
+  access_auto_redirect    = length(var.cloudflare_access_allowed_idps) == 1
+  access_session_duration = "24h"
+
+  # プラットフォーム管理 UI 3 種（Access App・Tunnel Ingress・DNS レコードの正規定義）
+  platform_admin_ui_order = ["velaux", "dashboard", "backup"]
+  platform_admin_uis = {
+    velaux = {
+      display_name = "VelaUX"
+      hostname     = var.velaux_hostname
+      service      = "http://velaux-server.vela-system.svc.cluster.local:8000"
+      dns_comment  = "Managed by Terraform: VelaUX control plane UI"
+    }
+    dashboard = {
+      display_name = "Headlamp"
+      hostname     = var.dashboard_hostname
+      service      = "http://headlamp.headlamp.svc.cluster.local:80"
+      dns_comment  = "Managed by Terraform: Headlamp dashboard"
+    }
+    backup = {
+      display_name = "Backrest"
+      hostname     = var.backup_hostname
+      service      = "http://backrest.infra.svc.cluster.local:9898"
+      dns_comment  = "Managed by Terraform: Backrest backup UI"
+    }
+  }
+
   # Dev 自動デプロイ（VelaUX Webhook 通知）を有効にするアプリの一覧
   velaux_webhook_apps = {
     for k, v in var.app_build_triggers : k => v
@@ -68,6 +96,14 @@ locals {
     ]...
   )
 
+  protected_app_hostnames_valid = (
+    length(values(local.protected_app_targets)) == length(distinct([for t in values(local.protected_app_targets) : t.hostname])) &&
+    alltrue([
+      for t in values(local.protected_app_targets) :
+      !contains([for ui in values(local.platform_admin_uis) : ui.hostname], t.hostname)
+    ])
+  )
+
   protected_app_bypass_entries = merge(
     {},
     [
@@ -102,30 +138,45 @@ resource "cloudflare_zero_trust_access_policy" "platform_admins" {
   # NOTE: 端末条件（WARP 接続必須など）を足す場合は require ルールを追加する。
   #       デバイスポスチャの ID はダッシュボード側で作成したものを参照する必要があるため、
   #       ここでは入口をメールアドレスの許可リストに限定するところまでを定義する。
-  session_duration = "24h"
+  session_duration = local.access_session_duration
 }
 
-resource "cloudflare_zero_trust_access_application" "velaux" {
-  count = local.cloudflare_access_enabled ? 1 : 0
+# プラットフォーム管理 UI（VelaUX / Headlamp / Backrest）の Access Application
+resource "cloudflare_zero_trust_access_application" "platform_ui" {
+  for_each = local.cloudflare_access_enabled ? local.platform_admin_uis : {}
 
   account_id = var.cloudflare_account_id
-  name       = "VelaUX"
+  name       = each.value.display_name
   type       = "self_hosted"
 
   destinations = [{
     type = "public"
-    uri  = var.velaux_hostname
+    uri  = each.value.hostname
   }]
 
-  # IdP が 1 つに決まっているときだけ、選択画面を挟まずに直接認証へ飛ばす
-  allowed_idps              = length(var.cloudflare_access_allowed_idps) > 0 ? var.cloudflare_access_allowed_idps : null
-  auto_redirect_to_identity = length(var.cloudflare_access_allowed_idps) == 1
-  session_duration          = "24h"
+  allowed_idps              = local.access_allowed_idps
+  auto_redirect_to_identity = local.access_auto_redirect
+  session_duration          = local.access_session_duration
 
   policies = [{
     id         = cloudflare_zero_trust_access_policy.platform_admins[0].id
     precedence = 1
   }]
+}
+
+moved {
+  from = cloudflare_zero_trust_access_application.velaux[0]
+  to   = cloudflare_zero_trust_access_application.platform_ui["velaux"]
+}
+
+moved {
+  from = cloudflare_zero_trust_access_application.dashboard[0]
+  to   = cloudflare_zero_trust_access_application.platform_ui["dashboard"]
+}
+
+moved {
+  from = cloudflare_zero_trust_access_application.backup[0]
+  to   = cloudflare_zero_trust_access_application.platform_ui["backup"]
 }
 
 # Cloud Build（app-builder-sa）が VelaUX の Webhook エンドポイント（/api/v1/webhook/*）だけを
@@ -171,56 +222,10 @@ resource "cloudflare_zero_trust_access_application" "velaux_webhook" {
 
   # 認証失敗時にログイン HTML への 302 ではなく 401 を返し、Cloud Build ログで原因を明確にする
   service_auth_401_redirect = true
-  session_duration          = "24h"
+  session_duration          = local.access_session_duration
 
   policies = [{
     id         = cloudflare_zero_trust_access_policy.cloudbuild_velaux_webhook[0].id
-    precedence = 1
-  }]
-}
-
-resource "cloudflare_zero_trust_access_application" "dashboard" {
-  count = local.cloudflare_access_enabled ? 1 : 0
-
-  account_id = var.cloudflare_account_id
-  name       = "Headlamp"
-  type       = "self_hosted"
-
-  destinations = [{
-    type = "public"
-    uri  = var.dashboard_hostname
-  }]
-
-  allowed_idps              = length(var.cloudflare_access_allowed_idps) > 0 ? var.cloudflare_access_allowed_idps : null
-  auto_redirect_to_identity = length(var.cloudflare_access_allowed_idps) == 1
-  session_duration          = "24h"
-
-  policies = [{
-    id         = cloudflare_zero_trust_access_policy.platform_admins[0].id
-    precedence = 1
-  }]
-}
-
-# Backrest（backup.wax100.io）。スナップショットの中身（DB のダンプ）を読めるので、
-# VelaUX・Headlamp と同じ管理者だけに絞る。Backrest 自身のログインも別にある。
-resource "cloudflare_zero_trust_access_application" "backup" {
-  count = local.cloudflare_access_enabled ? 1 : 0
-
-  account_id = var.cloudflare_account_id
-  name       = "Backrest"
-  type       = "self_hosted"
-
-  destinations = [{
-    type = "public"
-    uri  = var.backup_hostname
-  }]
-
-  allowed_idps              = length(var.cloudflare_access_allowed_idps) > 0 ? var.cloudflare_access_allowed_idps : null
-  auto_redirect_to_identity = length(var.cloudflare_access_allowed_idps) == 1
-  session_duration          = "24h"
-
-  policies = [{
-    id         = cloudflare_zero_trust_access_policy.platform_admins[0].id
     precedence = 1
   }]
 }
@@ -245,7 +250,7 @@ resource "cloudflare_zero_trust_access_policy" "protected_app_admins" {
     }
   ]
 
-  session_duration = "24h"
+  session_duration = local.access_session_duration
 }
 
 # Webhook / PubSubHubbub 等の外部コールバック用パスをエッジで Bypass するための共通ポリシー。
@@ -266,6 +271,13 @@ resource "cloudflare_zero_trust_access_policy" "public_bypass" {
 resource "cloudflare_zero_trust_access_application" "protected_apps" {
   for_each = local.protected_app_targets
 
+  lifecycle {
+    precondition {
+      condition     = local.protected_app_hostnames_valid
+      error_message = "access_protected_apps の展開後ホスト名に重複、またはプラットフォーム予約ホスト名（velaux_hostname / dashboard_hostname / backup_hostname）との衝突があります。"
+    }
+  }
+
   account_id = var.cloudflare_account_id
   name       = each.value.display_name
   type       = "self_hosted"
@@ -275,9 +287,9 @@ resource "cloudflare_zero_trust_access_application" "protected_apps" {
     uri  = each.value.hostname
   }]
 
-  allowed_idps              = length(var.cloudflare_access_allowed_idps) > 0 ? var.cloudflare_access_allowed_idps : null
-  auto_redirect_to_identity = length(var.cloudflare_access_allowed_idps) == 1
-  session_duration          = "24h"
+  allowed_idps              = local.access_allowed_idps
+  auto_redirect_to_identity = local.access_auto_redirect
+  session_duration          = local.access_session_duration
 
   policies = [{
     id = (

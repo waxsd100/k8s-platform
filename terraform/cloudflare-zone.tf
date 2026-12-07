@@ -42,10 +42,7 @@ resource "cloudflare_zone_setting" "min_tls_version" {
   value      = "1.2"
 }
 
-# NOTE: security_header の value の形（ネストした strict_transport_security）は、
-#       プロバイダのドキュメントを元に書いたもので、まだ実際の Cloudflare API には
-#       当てていない。最初の terraform plan / apply で確認すること。Cloudflare がこの
-#       リソースを拒否したら、cloudflare_manage_zone_security = false にして形を直す。
+# HSTS（180 日・nosniff 有効・include_subdomains / preload 無効）
 resource "cloudflare_zone_setting" "security_header" {
   count = local.cloudflare_zone_security_enabled ? 1 : 0
 

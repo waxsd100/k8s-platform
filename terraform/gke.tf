@@ -112,7 +112,7 @@ resource "google_container_cluster" "primary" {
 
   # Workload Identity 連携
   workload_identity_config {
-    workload_pool = "${var.project_id}.svc.id.goog"
+    workload_pool = local.wi_pool
   }
 
   lifecycle {
@@ -196,6 +196,12 @@ resource "google_container_cluster" "primary" {
 
 locals {
   node_oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+  node_pool_defaults = {
+    disk_type       = "pd-standard"
+    disk_size_gb    = 30
+    max_surge       = 1
+    max_unavailable = 0
+  }
 }
 
 # システム用ノードプール（通常 VM）
@@ -222,8 +228,8 @@ resource "google_container_node_pool" "system_pool" {
   }
 
   upgrade_settings {
-    max_surge       = 1
-    max_unavailable = 0
+    max_surge       = local.node_pool_defaults.max_surge
+    max_unavailable = local.node_pool_defaults.max_unavailable
   }
 
   node_config {
@@ -231,8 +237,8 @@ resource "google_container_node_pool" "system_pool" {
     oauth_scopes    = local.node_oauth_scopes
 
     machine_type = var.system_pool_machine_type
-    disk_type    = "pd-standard"
-    disk_size_gb = 30
+    disk_type    = local.node_pool_defaults.disk_type
+    disk_size_gb = local.node_pool_defaults.disk_size_gb
     labels = {
       workload-type = "system"
       node-pool     = "system-pool"
@@ -282,8 +288,8 @@ resource "google_container_node_pool" "platform_pool" {
   }
 
   upgrade_settings {
-    max_surge       = 1
-    max_unavailable = 0
+    max_surge       = local.node_pool_defaults.max_surge
+    max_unavailable = local.node_pool_defaults.max_unavailable
   }
 
   node_config {
@@ -292,8 +298,8 @@ resource "google_container_node_pool" "platform_pool" {
 
     machine_type = var.platform_pool_machine_type
     spot         = true
-    disk_type    = "pd-standard"
-    disk_size_gb = 30
+    disk_type    = local.node_pool_defaults.disk_type
+    disk_size_gb = local.node_pool_defaults.disk_size_gb
     labels = {
       workload-type = "platform"
       node-pool     = "platform-pool"
@@ -350,8 +356,8 @@ resource "google_container_node_pool" "apps_pool" {
   }
 
   upgrade_settings {
-    max_surge       = 1
-    max_unavailable = 0
+    max_surge       = local.node_pool_defaults.max_surge
+    max_unavailable = local.node_pool_defaults.max_unavailable
   }
 
   node_config {
@@ -360,8 +366,8 @@ resource "google_container_node_pool" "apps_pool" {
 
     machine_type = var.apps_pool_machine_type
     spot         = true
-    disk_type    = "pd-standard"
-    disk_size_gb = 30
+    disk_type    = local.node_pool_defaults.disk_type
+    disk_size_gb = local.node_pool_defaults.disk_size_gb
     # GKE Sandbox は Container-Optimized OS（containerd）でしか動かない
     image_type = "COS_CONTAINERD"
     sandbox_config {

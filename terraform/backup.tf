@@ -30,15 +30,13 @@
 # GKE の GCS FUSE の手順どおりの形で、サイドカーのマウント前のアクセス確認（バケットの storage.objects.list）もこれで通る。
 # Workload Identity Federation for GKE の直接プリンシパル（secrets.tf の ESO と同じ方式）。
 resource "google_storage_bucket_iam_member" "restic_object_user" {
-  for_each = toset(["restic-rest-server", "restic-maintenance"])
+  for_each = toset(local.restic_gcs_service_accounts)
 
   bucket = google_storage_bucket.main.name
   role   = "roles/storage.objectUser"
-  member = join("", [
-    "principal://iam.googleapis.com/projects/${data.google_project.project.number}",
-    "/locations/global/workloadIdentityPools/${var.project_id}.svc.id.goog",
-    "/subject/ns/infra/sa/${each.key}",
-  ])
+  member = "${local.wi_principal_prefix}/ns/infra/sa/${each.key}"
+
+  depends_on = [google_container_cluster.primary]
 }
 
 # --- restic の鍵と rest-server の認証（Terraform が生成して Secret Manager に置く） ---
@@ -86,8 +84,6 @@ resource "google_secret_manager_secret_version" "restic_repository_password" {
 resource "random_password" "restic_rest_server" {
   length  = 32
   special = false
-
-  depends_on = [google_project_service.enabled_apis]
 }
 
 resource "google_secret_manager_secret" "restic_rest_server_password" {

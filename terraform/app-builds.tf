@@ -32,21 +32,50 @@ locals {
   # Cloud Build 後処理スクリプト（notify-velaux / sync-prod-image）を使うアプリが 1 件でもあるか
   app_build_scripts_enabled = local.velaux_webhook_access_enabled || length(local.prod_deploy_apps) > 0
 
+  # Cloudflare Access サービストークン格納用 Secret の非 sensitive 静的マップ（for_each キーは非機密値のみ）
+  velaux_webhook_cf_secrets = local.velaux_webhook_access_enabled ? {
+    client_id     = "velaux-webhook-cf-client-id"
+    client_secret = "velaux-webhook-cf-client-secret"
+  } : {}
+
   # OS による改行コード差を吸収して GCS オブジェクトと SHA-256 を決定的に一致させる
-  notify_velaux_content   = replace(file("${path.module}/scripts/notify_velaux.py"), "\r\n", "\n")
-  sync_prod_image_content = replace(file("${path.module}/scripts/sync_prod_image.py"), "\r\n", "\n")
-  notify_velaux_sha256    = sha256(local.notify_velaux_content)
-  sync_prod_image_sha256  = sha256(local.sync_prod_image_content)
+  build_scripts = {
+    for name in ["notify_velaux", "sync_prod_image"] : name => {
+      content = replace(file("${path.module}/scripts/${name}.py"), "\r\n", "\n")
+      sha256  = sha256(replace(file("${path.module}/scripts/${name}.py"), "\r\n", "\n"))
+    }
+  }
+
+  # アプリごとのビルド設定（イメージタグ・有効フラグの重複計算を集約）
+  app_build_configs = {
+    for k, v in var.app_build_triggers : k => {
+      owner             = coalesce(v.github_owner, var.github_account_name)
+      sha_image         = "${local.apps_registry_prefix}/${k}:sha-$COMMIT_SHA"
+      latest_image      = "${local.apps_registry_prefix}/${k}:latest"
+      enable_dev_hook   = local.velaux_webhook_access_enabled && length(v.auto_deploy_components) > 0
+      enable_prod_sync  = length(v.prod_deploy_components) > 0
+      enable_eager_push = (local.velaux_webhook_access_enabled && length(v.auto_deploy_components) > 0) || length(v.prod_deploy_components) > 0
+    }
+  }
 
   # gcr.io/google.com/cloudsdktool/cloud-sdk:slim はシステム python3 を削除しており、
   # 同梱 Python が /usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3 に配置される
   # （公式 debian_slim/Dockerfile でもこのパスと `! command -v python3` を明示検証している）。
   cloud_sdk_python = "/usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3"
 
-  # 専用 GCS バケットから対象 Python スクリプトを取得し、SHA-256 検証のうえ実行する共通 1 行ランナー。
+  # 専用 GCS バケットから対象 Python スクリプトを取得し、SHA-256 検証のうえ実行する共通ランナー。
   # NOTE: Cloud Build インライン args の `$VAR` 置換と 10,000 バイト上限を避けるため、
   #       スクリプト本体は terraform/scripts/*.py -> 専用 GCS バケットで配信し、ここには `$` を含めない。
-  gcs_python_runner = "import hashlib,os,pathlib,subprocess;p=pathlib.Path('/tmp/step.py');subprocess.run(['gcloud','storage','cp',os.environ['SCRIPT_URI'],str(p)],check=True);b=p.read_bytes();hashlib.sha256(b).hexdigest()==os.environ['SCRIPT_SHA256'] or exit('ERROR: SCRIPT_SHA256 mismatch');exec(compile(b.decode('utf-8'),str(p),'exec'),{'__name__':'__main__'})"
+  gcs_python_runner = <<-PY
+    import hashlib, os, pathlib, subprocess
+
+    script_path = pathlib.Path("/tmp/step.py")
+    subprocess.run(["gcloud", "storage", "cp", os.environ["SCRIPT_URI"], str(script_path)], check=True)
+    payload = script_path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != os.environ["SCRIPT_SHA256"]:
+        raise SystemExit("ERROR: SCRIPT_SHA256 mismatch")
+    exec(compile(payload.decode("utf-8"), str(script_path), "exec"), {"__name__": "__main__"})
+  PY
 }
 
 resource "google_artifact_registry_repository" "apps" {
@@ -107,17 +136,22 @@ resource "google_artifact_registry_repository_iam_member" "app_builder_ar_writer
   member     = "serviceAccount:${google_service_account.app_builder_sa.email}"
 }
 
-resource "google_project_iam_member" "app_builder_log_writer" {
+resource "google_project_iam_member" "app_builder_base_roles" {
+  for_each = local.cloudbuild_base_roles
+
   project = var.project_id
-  role    = "roles/logging.logWriter"
+  role    = each.key
   member  = "serviceAccount:${google_service_account.app_builder_sa.email}"
 }
 
-# Cloud Build 第 2 世代リポジトリのアクセス用トークン読み取り（gitops.tf と同様）
-resource "google_project_iam_member" "app_builder_repo_token_reader" {
-  project = var.project_id
-  role    = "roles/cloudbuild.readTokenAccessor"
-  member  = "serviceAccount:${google_service_account.app_builder_sa.email}"
+moved {
+  from = google_project_iam_member.app_builder_log_writer
+  to   = google_project_iam_member.app_builder_base_roles["roles/logging.logWriter"]
+}
+
+moved {
+  from = google_project_iam_member.app_builder_repo_token_reader
+  to   = google_project_iam_member.app_builder_base_roles["roles/cloudbuild.readTokenAccessor"]
 }
 
 # =============================================================================
@@ -130,10 +164,10 @@ resource "google_project_iam_member" "app_builder_repo_token_reader" {
 #     VelaUX UI（トリガー一覧）から取得したトークンを 1 度だけ手動登録する。
 #     未登録のあいだは notify-velaux ステップが安全にスキップするためビルド自体は失敗しない。
 # =============================================================================
-resource "google_secret_manager_secret" "velaux_webhook_cf_client_id" {
-  count = local.velaux_webhook_access_enabled ? 1 : 0
+resource "google_secret_manager_secret" "velaux_webhook_cf" {
+  for_each = local.velaux_webhook_cf_secrets
 
-  secret_id = "velaux-webhook-cf-client-id"
+  secret_id = each.value
   replication {
     user_managed {
       replicas {
@@ -145,51 +179,54 @@ resource "google_secret_manager_secret" "velaux_webhook_cf_client_id" {
   depends_on = [google_project_service.enabled_apis]
 }
 
-resource "google_secret_manager_secret_version" "velaux_webhook_cf_client_id" {
-  count = local.velaux_webhook_access_enabled ? 1 : 0
+resource "google_secret_manager_secret_version" "velaux_webhook_cf" {
+  for_each = local.velaux_webhook_cf_secrets
 
-  secret      = google_secret_manager_secret.velaux_webhook_cf_client_id[0].id
-  secret_data = cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].client_id
+  secret = google_secret_manager_secret.velaux_webhook_cf[each.key].id
+  secret_data = (
+    each.key == "client_id"
+    ? cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].client_id
+    : cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].client_secret
+  )
 }
 
-resource "google_secret_manager_secret_iam_member" "app_builder_cf_client_id" {
-  count = local.velaux_webhook_access_enabled ? 1 : 0
+resource "google_secret_manager_secret_iam_member" "app_builder_cf_secret" {
+  for_each = local.velaux_webhook_cf_secrets
 
   project   = var.project_id
-  secret_id = google_secret_manager_secret.velaux_webhook_cf_client_id[0].secret_id
+  secret_id = google_secret_manager_secret.velaux_webhook_cf[each.key].secret_id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
 }
 
-resource "google_secret_manager_secret" "velaux_webhook_cf_client_secret" {
-  count = local.velaux_webhook_access_enabled ? 1 : 0
-
-  secret_id = "velaux-webhook-cf-client-secret"
-  replication {
-    user_managed {
-      replicas {
-        location = var.region
-      }
-    }
-  }
-
-  depends_on = [google_project_service.enabled_apis]
+moved {
+  from = google_secret_manager_secret.velaux_webhook_cf_client_id[0]
+  to   = google_secret_manager_secret.velaux_webhook_cf["client_id"]
 }
 
-resource "google_secret_manager_secret_version" "velaux_webhook_cf_client_secret" {
-  count = local.velaux_webhook_access_enabled ? 1 : 0
-
-  secret      = google_secret_manager_secret.velaux_webhook_cf_client_secret[0].id
-  secret_data = cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].client_secret
+moved {
+  from = google_secret_manager_secret.velaux_webhook_cf_client_secret[0]
+  to   = google_secret_manager_secret.velaux_webhook_cf["client_secret"]
 }
 
-resource "google_secret_manager_secret_iam_member" "app_builder_cf_client_secret" {
-  count = local.velaux_webhook_access_enabled ? 1 : 0
+moved {
+  from = google_secret_manager_secret_version.velaux_webhook_cf_client_id[0]
+  to   = google_secret_manager_secret_version.velaux_webhook_cf["client_id"]
+}
 
-  project   = var.project_id
-  secret_id = google_secret_manager_secret.velaux_webhook_cf_client_secret[0].secret_id
-  role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
+moved {
+  from = google_secret_manager_secret_version.velaux_webhook_cf_client_secret[0]
+  to   = google_secret_manager_secret_version.velaux_webhook_cf["client_secret"]
+}
+
+moved {
+  from = google_secret_manager_secret_iam_member.app_builder_cf_client_id[0]
+  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["client_id"]
+}
+
+moved {
+  from = google_secret_manager_secret_iam_member.app_builder_cf_client_secret[0]
+  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["client_secret"]
 }
 
 resource "google_secret_manager_secret" "app_velaux_webhook" {
@@ -223,7 +260,7 @@ resource "google_secret_manager_secret_iam_member" "app_builder_prod_deploy_gith
   count = length(local.prod_deploy_apps) > 0 ? 1 : 0
 
   project   = var.project_id
-  secret_id = google_secret_manager_secret.vela_promote_github_token.secret_id
+  secret_id = google_secret_manager_secret.static["vela-promote-github-token"].secret_id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
 }
@@ -265,9 +302,9 @@ resource "google_storage_bucket_iam_member" "app_builder_scripts_viewer" {
 resource "google_storage_bucket_object" "notify_velaux_script" {
   count = local.velaux_webhook_access_enabled ? 1 : 0
 
-  name         = "scripts/notify_velaux-${substr(local.notify_velaux_sha256, 0, 12)}.py"
+  name         = "scripts/notify_velaux-${substr(local.build_scripts["notify_velaux"].sha256, 0, 12)}.py"
   bucket       = google_storage_bucket.app_build_scripts[0].name
-  content      = local.notify_velaux_content
+  content      = local.build_scripts["notify_velaux"].content
   content_type = "text/x-python; charset=utf-8"
 
   lifecycle {
@@ -278,9 +315,9 @@ resource "google_storage_bucket_object" "notify_velaux_script" {
 resource "google_storage_bucket_object" "sync_prod_image_script" {
   count = length(local.prod_deploy_apps) > 0 ? 1 : 0
 
-  name         = "scripts/sync_prod_image-${substr(local.sync_prod_image_sha256, 0, 12)}.py"
+  name         = "scripts/sync_prod_image-${substr(local.build_scripts["sync_prod_image"].sha256, 0, 12)}.py"
   bucket       = google_storage_bucket.app_build_scripts[0].name
-  content      = local.sync_prod_image_content
+  content      = local.build_scripts["sync_prod_image"].content
   content_type = "text/x-python; charset=utf-8"
 
   lifecycle {
@@ -300,7 +337,7 @@ resource "google_cloudbuildv2_repository" "app" {
   location          = var.region
   name              = "app-${each.key}"
   parent_connection = var.github_account_name
-  remote_uri        = "https://github.com/${coalesce(each.value.github_owner, var.github_account_name)}/${each.value.github_repo}.git"
+  remote_uri        = "https://github.com/${local.app_build_configs[each.key].owner}/${each.value.github_repo}.git"
 
   depends_on = [google_project_service.enabled_apis]
 }
@@ -310,7 +347,7 @@ resource "google_cloudbuild_trigger" "app_build" {
 
   name            = "app-build-${each.key}"
   location        = var.region
-  description     = "Build ${coalesce(each.value.github_owner, var.github_account_name)}/${each.value.github_repo} and push to Artifact Registry (apps/${each.key})"
+  description     = "Build ${local.app_build_configs[each.key].owner}/${each.value.github_repo} and push to Artifact Registry (apps/${each.key})"
   disabled        = each.value.disabled
   service_account = google_service_account.app_builder_sa.id
 
@@ -334,7 +371,7 @@ resource "google_cloudbuild_trigger" "app_build" {
       step {
         id            = "pull-cache"
         name          = "gcr.io/cloud-builders/docker"
-        args          = ["pull", "${local.apps_registry_prefix}/${each.key}:latest"]
+        args          = ["pull", local.app_build_configs[each.key].latest_image]
         allow_failure = true
       }
 
@@ -349,13 +386,13 @@ resource "google_cloudbuild_trigger" "app_build" {
           "--build-arg",
           "BUILDKIT_INLINE_CACHE=1",
           "--cache-from",
-          "${local.apps_registry_prefix}/${each.key}:latest",
+          local.app_build_configs[each.key].latest_image,
           "-f",
           each.value.dockerfile,
           "-t",
-          "${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA",
+          local.app_build_configs[each.key].sha_image,
           "-t",
-          "${local.apps_registry_prefix}/${each.key}:latest",
+          local.app_build_configs[each.key].latest_image,
           each.value.context,
         ]
       }
@@ -363,26 +400,26 @@ resource "google_cloudbuild_trigger" "app_build" {
       # Webhook 通知や本番マニフェスト更新より先に Artifact Registry へ push 完了させておく
       # （build.images の自動 push は全 step 終了後に走るため、反映開始時にイメージ未存在になるのを防ぐ）
       dynamic "step" {
-        for_each = (local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0) || length(each.value.prod_deploy_components) > 0 ? [1] : []
+        for_each = local.app_build_configs[each.key].enable_eager_push ? [1] : []
         content {
           id   = "push-sha"
           name = "gcr.io/cloud-builders/docker"
-          args = ["push", "${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA"]
+          args = ["push", local.app_build_configs[each.key].sha_image]
         }
       }
 
       dynamic "step" {
-        for_each = (local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0) || length(each.value.prod_deploy_components) > 0 ? [1] : []
+        for_each = local.app_build_configs[each.key].enable_eager_push ? [1] : []
         content {
           id   = "push-latest"
           name = "gcr.io/cloud-builders/docker"
-          args = ["push", "${local.apps_registry_prefix}/${each.key}:latest"]
+          args = ["push", local.app_build_configs[each.key].latest_image]
         }
       }
 
       # VelaUX の custom Webhook を叩き、対象コンポーネントのイメージを :sha-$COMMIT_SHA へ更新して Dev を自動再デプロイする
       dynamic "step" {
-        for_each = local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0 ? [1] : []
+        for_each = local.app_build_configs[each.key].enable_dev_hook ? [1] : []
         content {
           id         = "notify-velaux"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
@@ -394,11 +431,11 @@ resource "google_cloudbuild_trigger" "app_build" {
           ]
           env = [
             "SCRIPT_URI=gs://${google_storage_bucket.app_build_scripts[0].name}/${google_storage_bucket_object.notify_velaux_script[0].name}",
-            "SCRIPT_SHA256=${local.notify_velaux_sha256}",
+            "SCRIPT_SHA256=${local.build_scripts["notify_velaux"].sha256}",
             "VELAUX_HOSTNAME=${var.velaux_hostname}",
             "VELAUX_WEBHOOK_SECRET=velaux-webhook-${each.key}",
             "AUTO_DEPLOY_COMPONENTS=${join(",", each.value.auto_deploy_components)}",
-            "IMAGE_REF=${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA",
+            "IMAGE_REF=${local.app_build_configs[each.key].sha_image}",
             "COMMIT_SHA=$COMMIT_SHA",
             "BRANCH_NAME=$BRANCH_NAME",
             "PROJECT_ID=$PROJECT_ID",
@@ -410,7 +447,7 @@ resource "google_cloudbuild_trigger" "app_build" {
       # Dev 環境の起動有無に関わらず、k8s-platform 側（components/apps/<app>/base/application.yaml と _result.json）の
       # イメージを :sha-$COMMIT_SHA へ更新する（prod_deploy_mode="pr" で PR 作成・更新、"direct" で main へ直接コミット）
       dynamic "step" {
-        for_each = length(each.value.prod_deploy_components) > 0 ? [1] : []
+        for_each = local.app_build_configs[each.key].enable_prod_sync ? [1] : []
         content {
           id         = "sync-prod-image"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
@@ -418,14 +455,14 @@ resource "google_cloudbuild_trigger" "app_build" {
           wait_for   = ["push-sha", "push-latest"]
           env = [
             "SCRIPT_URI=gs://${google_storage_bucket.app_build_scripts[0].name}/${google_storage_bucket_object.sync_prod_image_script[0].name}",
-            "SCRIPT_SHA256=${local.sync_prod_image_sha256}",
-            "GITHUB_TOKEN_SECRET=${google_secret_manager_secret.vela_promote_github_token.secret_id}",
+            "SCRIPT_SHA256=${local.build_scripts["sync_prod_image"].sha256}",
+            "GITHUB_TOKEN_SECRET=${google_secret_manager_secret.static["vela-promote-github-token"].secret_id}",
             "PROJECT_ID=$PROJECT_ID",
             "PLATFORM_REPO=${var.github_platform_repo}",
             "APP_NAME=${each.key}",
             "BRANCH_NAME=$BRANCH_NAME",
             "COMMIT_SHA=$COMMIT_SHA",
-            "IMAGE_REF=${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA",
+            "IMAGE_REF=${local.app_build_configs[each.key].sha_image}",
             "PROD_DEPLOY_COMPONENTS=${join(",", each.value.prod_deploy_components)}",
             "PROD_DEPLOY_MODE=${each.value.prod_deploy_mode}",
             "BUILD_ID=$BUILD_ID",
@@ -436,23 +473,23 @@ resource "google_cloudbuild_trigger" "app_build" {
       }
 
       dynamic "available_secrets" {
-        for_each = local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0 ? [1] : []
+        for_each = local.app_build_configs[each.key].enable_dev_hook ? [1] : []
         content {
           secret_manager {
             env          = "CF_ACCESS_CLIENT_ID"
-            version_name = "${google_secret_manager_secret.velaux_webhook_cf_client_id[0].id}/versions/latest"
+            version_name = "${google_secret_manager_secret.velaux_webhook_cf["client_id"].id}/versions/latest"
           }
           secret_manager {
             env          = "CF_ACCESS_CLIENT_SECRET"
-            version_name = "${google_secret_manager_secret.velaux_webhook_cf_client_secret[0].id}/versions/latest"
+            version_name = "${google_secret_manager_secret.velaux_webhook_cf["client_secret"].id}/versions/latest"
           }
         }
       }
 
       # Cloud Build が両タグを Artifact Registry (apps) へ push し、ダイジェストをビルド結果に記録する
       images = [
-        "${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA",
-        "${local.apps_registry_prefix}/${each.key}:latest",
+        local.app_build_configs[each.key].sha_image,
+        local.app_build_configs[each.key].latest_image,
       ]
 
       options {
@@ -471,12 +508,9 @@ resource "google_cloudbuild_trigger" "app_build" {
   depends_on = [
     google_project_service.enabled_apis,
     google_artifact_registry_repository_iam_member.app_builder_ar_writer,
-    google_project_iam_member.app_builder_log_writer,
-    google_project_iam_member.app_builder_repo_token_reader,
-    google_secret_manager_secret_version.velaux_webhook_cf_client_id,
-    google_secret_manager_secret_version.velaux_webhook_cf_client_secret,
-    google_secret_manager_secret_iam_member.app_builder_cf_client_id,
-    google_secret_manager_secret_iam_member.app_builder_cf_client_secret,
+    google_project_iam_member.app_builder_base_roles,
+    google_secret_manager_secret_version.velaux_webhook_cf,
+    google_secret_manager_secret_iam_member.app_builder_cf_secret,
     google_secret_manager_secret_iam_member.app_builder_velaux_webhook,
     google_secret_manager_secret_iam_member.app_builder_prod_deploy_github_token,
     google_storage_bucket_iam_member.app_builder_scripts_viewer,

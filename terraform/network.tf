@@ -33,7 +33,7 @@ resource "google_compute_subnetwork" "subnet_main" {
 # 後からピアリングする先など）も含まれてしまうため、狭めている。
 # Service の IP はパケットの送信元にならないので含めない。
 resource "google_compute_firewall" "vpc_allow_internal" {
-  name        = "wax100-vpc-allow-internal"
+  name        = "${var.vpc_name}-allow-internal"
   network     = google_compute_network.vpc_network.name
   description = "VPC内のすべての内部トラフィックを許可"
 
@@ -56,16 +56,15 @@ resource "google_compute_firewall" "vpc_allow_internal" {
 # Kyverno (9443) / KubeVela (9443) / Config Sync (admission-webhook: 8676) 等の Admission Webhook は
 # GKE マスターノードからワーカーノードへのコールバックを必要とする。
 # Private GKE クラスターではマスターの CIDR (master_ipv4_cidr_block) からのアクセスが
-# デフォルトでは 443/10250 のみ許可されるため、8443/8676/9443/10260 等のカスタムポートは明示的に開放する。
-# 注: 10260 を待ち受けるコンポーネントは本リポジトリにない（全体を grep して確認）。リポジトリ外で使われていなければ削除してよい。
+# デフォルトでは 443/10250 のみ許可されるため、8443/8676/9443 等のカスタムポートは明示的に開放する。
 resource "google_compute_firewall" "vpc_allow_webhooks" {
-  name        = "wax100-vpc-allow-webhooks"
+  name        = "${var.vpc_name}-allow-webhooks"
   network     = google_compute_network.vpc_network.name
   description = "GKEマスターからワーカーへのWebhook通信を許可（Private Cluster用）"
 
   allow {
     protocol = "tcp"
-    ports    = ["443", "8443", "8676", "9443", "10260"]
+    ports    = ["443", "8443", "8676", "9443"]
   }
 
   # GKEマスターノードのCIDR。gke.tf と同じ変数を参照し、片方だけ変わる事故を防ぐ

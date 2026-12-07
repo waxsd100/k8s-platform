@@ -150,6 +150,11 @@ jobs:
           set -euo pipefail
           find . -path '*/charts/*' -prune -o -name '*.rb' -type f -print0 | xargs -0 -r -n1 ruby -c
 
+      - name: Run Python Script Tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s terraform/scripts -p 'test_*.py' -v
+
       - name: Validate Terraform
         run: |
           set -euo pipefail

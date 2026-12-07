@@ -86,6 +86,24 @@ resource "google_project_iam_member" "readonly_viewer_roles" {
   member  = "serviceAccount:${google_service_account.readonly_viewer[0].email}"
 }
 
+locals {
+  wi_pool             = "${var.project_id}.svc.id.goog"
+  wi_principal_prefix = "principal://iam.googleapis.com/projects/${data.google_project.project.number}/locations/global/workloadIdentityPools/${local.wi_pool}/subject"
+
+  # GCS FUSE でバックアップバケット（storage.tf）をマウントする infra Namespace の ServiceAccount
+  restic_gcs_service_accounts = [
+    "restic-rest-server",
+    "restic-maintenance",
+  ]
+
+  # Cloud Build 第 2 世代トリガー実行 SA（cloudbuild-sa / app-builder-sa）に共通する最小プロジェクトロール
+  cloudbuild_base_roles = toset([
+    "roles/logging.logWriter",
+    # Cloud Build 第 2 世代リポジトリ（projects/.../connections/.../repositories/...）のトークン読み取り権限
+    "roles/cloudbuild.readTokenAccessor",
+  ])
+}
+
 # =============================================================================
 # 本番アプリから既存 Cloud SQL への接続権限（Workload Identity Federation 直接プリンシパル）
 #
@@ -97,11 +115,7 @@ resource "google_project_iam_member" "app_cloud_sql_client" {
 
   project = var.project_id
   role    = "roles/cloudsql.client"
-  member = join("", [
-    "principal://iam.googleapis.com/projects/${data.google_project.project.number}",
-    "/locations/global/workloadIdentityPools/${var.project_id}.svc.id.goog",
-    "/subject/ns/prod-${each.key}/sa/cloud-sql-proxy",
-  ])
+  member  = "${local.wi_principal_prefix}/ns/prod-${each.key}/sa/cloud-sql-proxy"
 
   depends_on = [
     google_project_service.enabled_apis,

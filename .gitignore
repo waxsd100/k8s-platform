@@ -10,6 +10,10 @@ rendered.yaml
 kust_tmp.yaml
 **/super-linter-output
 
+# Python
+__pycache__/
+*.py[cod]
+
 # Terraform
 .terraform/
 *.tfstate
