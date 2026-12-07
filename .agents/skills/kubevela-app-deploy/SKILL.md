@@ -136,6 +136,7 @@ kubectl --context wax100-admin label ns dev-<app> wax100.io/single-replica=true
 
 - **Dev 専用コンポーネントの昇格除外（外部 DB / Cloud SQL 併用時）**: Dev ではローカル DB を同じ Application に同居させつつ本番だけ外部 DB（Cloud SQL Auth Proxy 等）に繋ぐ場合は、該当コンポーネントの `annotations` または `labels` トレイトに **`wax100.io/dev-only: "true"`** を付与すると本番昇格時に自動除外されます。
 - **管理ダッシュボード・社内ツールの Cloudflare Access 保護（汎用）**: アプリ側に認証を持たない Web ダッシュボード等を公開する場合は、`terraform/variables.tf`（または `terraform/terraform.tfvars`）の **`access_protected_apps`** にアプリを追加して **先に `terraform apply`** します（`hostname` 省略で `<app>.wax100.io`、`protect_dev = true` で `dev-<app>.wax100.io` も自動保護、`bypass_paths` で `/youtube/websub` や `/webhooks/*` のみ認証除外、`allowed_emails` でアプリ固有メール許可も可能）。Cloudflare Access 適用後に Ingress（`/`）を公開することで無認証露出ゼロを保てます。
+- **Dev 停止中でもアプリ push から本番イメージ更新 PR を自動作成（汎用）**: `terraform/variables.tf`（または `terraform/terraform.tfvars`）の `app_build_triggers.<app>.prod_pr_components` にコンポーネント名（例: `["robopolice-app"]`）を指定すると、Cloud Build のイメージ push 直後に `components/apps/<app>/base/application.yaml` と `_result.json` を `:sha-<commit>` へ更新する PR（`chore/bump-<app>-image`）が自動作成・更新されます（既存の `vela-promote-github-token` を共用。マージは手動）。
 
 毎時 15 分を待たずに即時実行する場合:
 

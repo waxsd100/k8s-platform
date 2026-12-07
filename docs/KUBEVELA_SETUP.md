@@ -139,6 +139,10 @@ kubectl get componentdefinitions -n vela-system
 
    - Cloudflare Access の Service Token（`velaux-webhook-cf-client-id` / `velaux-webhook-cf-client-secret`）と `/api/v1/webhook/*` 限定の Access ポリシーは `terraform apply` が自動で作成・設定します。
    - `velaux-webhook-<app>` が未登録のあいだは `notify-velaux` ステップが安全にスキップされるため、イメージビルド自体は失敗しません。
+6. **GitHub push 時の本番イメージ更新 PR 自動作成（`prod_pr_components`・Dev 停止中も動作）**: `terraform/variables.tf`（または `terraform/terraform.tfvars`）の `app_build_triggers.<app>.prod_pr_components` に本番更新対象のコンポーネント名（例: `["robopolice-app"]`）を指定して `terraform apply` すると、Cloud Build がイメージを `:sha-$COMMIT_SHA` として push した直後に、**Dev 環境の起動有無に関わらず** `k8s-platform` 側の `components/apps/<app>/base/application.yaml` と `_result.json` を更新する PR（単一ローリングブランチ `chore/bump-<app>-image`）を自動作成・更新します。
+   - 認証には既存の Secret Manager `vela-promote-github-token`（`k8s-platform` の Contents / Pull requests: Read and write）を共用するため、追加のトークン発行は不要です。
+   - 初回昇格前（`components/apps/<app>/base/application.yaml` 未存在時）や `vela-promote-github-token` 未登録時は安全にスキップします。
+   - PR のマージは常に手動で行い、マージ後に `manifest-sync` → Config Sync 経由で `prod-<app>` へロールアウトされます。
 
 ## 4. 本番への昇格と VelaUX での本番可視化（GitOps Read-Only）
 

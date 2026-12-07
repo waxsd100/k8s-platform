@@ -7,8 +7,10 @@
 # セキュリティ分離:
 #   - プラットフォーム用 config-sync-repo（gitops.tf）とは別リポジトリ・別 SA にする。
 #   - app-builder-sa に付与するのは apps リポジトリ限定の artifactregistry.writer、
-#     logging.logWriter、cloudbuild.readTokenAccessor、および Dev 自動デプロイ有効時の
-#     Webhook 用 Secret（velaux-webhook-*）限定の secretmanager.secretAccessor のみ
+#     logging.logWriter、cloudbuild.readTokenAccessor、Dev 自動デプロイ有効時の
+#     Webhook 用 Secret（velaux-webhook-*）限定の secretmanager.secretAccessor、
+#     および本番イメージ更新 PR 有効時（prod_pr_components 指定時）の
+#     vela-promote-github-token 限定の secretmanager.secretAccessor のみ
 #     （roles/cloudbuild.builds.builder は付けない）。
 #   - GKE ノード SA（gke-node）は iam.tf で roles/artifactregistry.reader を持つため、
 #     Private リポジトリからビルドしたイメージも imagePullSecrets 不要で pull できる。
@@ -19,6 +21,12 @@
 
 locals {
   apps_registry_prefix = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.apps.repository_id}"
+
+  # 本番イメージ更新 PR（Cloud Build -> GitHub k8s-platform）を有効にするアプリの一覧
+  prod_pr_apps = {
+    for k, v in var.app_build_triggers : k => v
+    if length(v.prod_pr_components) > 0
+  }
 
   # Cloud Build の notify-velaux ステップで実行する Python スクリプト。
   # NOTE: Cloud Build のインライン step.args は `$VAR` を置換対象とみなすため、
@@ -106,6 +114,511 @@ locals {
     except urllib.error.URLError as e:
         print(f"ERROR: Failed to reach VelaUX webhook host {hostname}: {e.reason}", file=sys.stderr)
         sys.exit(1)
+  PY
+
+  # Cloud Build の open-prod-pr ステップで実行する Python スクリプト。
+  # Dev 環境が停止・削除されていても、components/apps/<app>/base/application.yaml と
+  # base / overlays/production の _result.json を直接 :sha-<commit> へ更新する
+  # 本番用 PR（単一ローリングブランチ chore/bump-<app>-image）を作成・更新する。
+  # NOTE: Cloud Build のインライン step.args は `$VAR` を置換対象とみなすため、
+  #       このスクリプト内には `$` を一切含めないこと（環境変数は os.environ で参照する）。
+  prod_image_pr_script = <<-PY
+    import base64
+    import json
+    import os
+    import re
+    import subprocess
+    import sys
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    secret_name = os.environ["GITHUB_TOKEN_SECRET"]
+    project_id = os.environ["PROJECT_ID"]
+    platform_repo = os.environ["PLATFORM_REPO"].strip()
+    app_name = os.environ["APP_NAME"].strip()
+    branch_built = os.environ.get("BRANCH_NAME", "").strip()
+    commit_sha = os.environ.get("COMMIT_SHA", "").strip()
+    image_ref = os.environ["IMAGE_REF"].strip()
+    build_id = os.environ.get("BUILD_ID", "").strip()
+    build_region = os.environ.get("BUILD_REGION", "").strip()
+    target_components = [c.strip() for c in os.environ["PROD_PR_COMPONENTS"].split(",") if c.strip()]
+
+    if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
+        print(f"INFO: COMMIT_SHA ({commit_sha!r}) is not a 40-char hex SHA; skipping production PR creation.")
+        sys.exit(0)
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?", app_name):
+        print(f"ERROR: Invalid APP_NAME: {app_name!r}", file=sys.stderr)
+        sys.exit(1)
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+", platform_repo):
+        print(f"ERROR: Invalid PLATFORM_REPO: {platform_repo!r}", file=sys.stderr)
+        sys.exit(1)
+    if not image_ref or any(ch.isspace() or ch in "\"'\\" or ord(ch) < 32 for ch in image_ref):
+        print(f"ERROR: Invalid IMAGE_REF: {image_ref!r}", file=sys.stderr)
+        sys.exit(1)
+    if not target_components:
+        print("INFO: PROD_PR_COMPONENTS is empty; skipping production PR creation.")
+        sys.exit(0)
+
+    res = subprocess.run(
+        ["gcloud", "secrets", "versions", "access", "latest", "--secret", secret_name, "--project", project_id],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or "").strip()
+        if any(k in err for k in ("NOT_FOUND", "not found", "no versions", "DESTROYED", "DISABLED")):
+            print(f"INFO: Secret '{secret_name}' has no enabled version yet; skipping production PR creation.")
+            sys.exit(0)
+        print(f"ERROR: Failed to read secret '{secret_name}': {err}", file=sys.stderr)
+        sys.exit(1)
+
+    token = res.stdout.strip()
+    if not token or any(ch.isspace() or ord(ch) < 32 for ch in token):
+        print(f"ERROR: Secret '{secret_name}' does not contain a valid GitHub token.", file=sys.stderr)
+        sys.exit(1)
+
+    platform_owner = platform_repo.split("/", 1)[0]
+    short_sha = commit_sha[:7]
+    pr_branch = f"chore/bump-{app_name}-image"
+    app_yaml_path = f"components/apps/{app_name}/base/application.yaml"
+    result_json_paths = (
+        f"components/apps/{app_name}/base/_result.json",
+        f"components/apps/{app_name}/overlays/production/_result.json",
+    )
+
+
+    def redact(text):
+        return text.replace(token, "[REDACTED]")
+
+
+    def gh_api(method, path, body=None, allow_status=()):
+        url = f"https://api.github.com/repos/{platform_repo}{path}"
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "cloud-build-app-prod-pr/1.0",
+        }
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url=url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return resp.status, (json.loads(raw) if raw.strip() else {})
+        except urllib.error.HTTPError as e:
+            raw = redact(e.read().decode("utf-8", errors="replace")[:500])
+            if e.code in allow_status:
+                return e.code, raw
+            print(f"ERROR: GitHub API {method} {path} returned HTTP {e.code}: {raw}", file=sys.stderr)
+            sys.exit(1)
+        except urllib.error.URLError as e:
+            print(f"ERROR: Failed to reach GitHub API ({method} {path}): {redact(str(e.reason))}", file=sys.stderr)
+            sys.exit(1)
+
+
+    def get_repo_file(rel_path, ref):
+        q_path = urllib.parse.quote(rel_path, safe="/")
+        q_ref = urllib.parse.quote(ref, safe="")
+        status, payload = gh_api("GET", f"/contents/{q_path}?ref={q_ref}", allow_status=(404,))
+        if status == 404:
+            return None
+        if not isinstance(payload, dict):
+            print(f"ERROR: Unexpected GitHub contents response for {rel_path}", file=sys.stderr)
+            sys.exit(1)
+        if payload.get("encoding") == "base64" and payload.get("content"):
+            return base64.b64decode(payload["content"]).decode("utf-8")
+        blob_sha = payload.get("sha")
+        if blob_sha:
+            _, blob = gh_api("GET", f"/git/blobs/{blob_sha}")
+            if isinstance(blob, dict) and blob.get("encoding") == "base64" and blob.get("content"):
+                return base64.b64decode(blob["content"]).decode("utf-8")
+        print(f"ERROR: Could not decode file content for {rel_path}", file=sys.stderr)
+        sys.exit(1)
+
+
+    def is_ignored(line):
+        s = line.strip()
+        return (not s) or s.startswith("#")
+
+
+    def indent_of(line):
+        return len(line) - len(line.lstrip(" "))
+
+
+    def split_kv(text):
+        s = text.rstrip("\r\n")
+        if s.startswith("- ") or s == "-":
+            return None, None
+        m = re.fullmatch(r"([A-Za-z0-9_.-]+)[ \t]*:(?:[ \t]+(.*)|([ \t]*))", s)
+        if not m:
+            return None, None
+        return m.group(1), (m.group(2) if m.group(2) is not None else "")
+
+
+    def parse_yaml_scalar(raw):
+        s = raw.strip()
+        if not s:
+            return None, ""
+        if s.startswith('"'):
+            m = re.fullmatch(r'"((?:[^"\\]|\\.)*)"([ \t]*(?:#.*)?)', s)
+            if not m:
+                return None, ""
+            val = m.group(1).replace('\\"', '"').replace("\\\\", "\\")
+            tr = m.group(2).rstrip(" \t")
+            return val, (tr if "#" in tr else "")
+        if s.startswith("'"):
+            m = re.fullmatch(r"'((?:[^']|'')*)'([ \t]*(?:#.*)?)", s)
+            if not m:
+                return None, ""
+            val = m.group(1).replace("''", "'")
+            tr = m.group(2).rstrip(" \t")
+            return val, (tr if "#" in tr else "")
+        m_cmt = re.search(r"[ \t]+#.*", s)
+        if m_cmt:
+            val = s[: m_cmt.start()].rstrip(" \t")
+            tr = m_cmt.group(0).rstrip(" \t")
+        else:
+            val = s
+            tr = ""
+        if not val or val in ("|", ">", "|-", ">-", "|+", ">+"):
+            return None, ""
+        return val, tr
+
+
+    def split_yaml_docs(lines):
+        docs = []
+        cur_start = 0
+        for i, line in enumerate(lines):
+            if indent_of(line) == 0:
+                s = line.strip()
+                if s == "---" or s.startswith("--- "):
+                    if i > cur_start:
+                        docs.append((cur_start, i))
+                    cur_start = i + 1
+                elif s == "..." or s.startswith("... "):
+                    if i > cur_start:
+                        docs.append((cur_start, i))
+                    cur_start = i + 1
+        if cur_start < len(lines):
+            docs.append((cur_start, len(lines)))
+        return docs
+
+
+    def find_top_block(lines, doc_start, doc_end, target_key):
+        for i in range(doc_start, doc_end):
+            if is_ignored(lines[i]) or indent_of(lines[i]) != 0:
+                continue
+            k, v = split_kv(lines[i])
+            if k == target_key and (not v.strip() or v.strip().startswith("#")):
+                end = doc_end
+                for j in range(i + 1, doc_end):
+                    if not is_ignored(lines[j]) and indent_of(lines[j]) == 0:
+                        end = j
+                        break
+                return i + 1, end
+        return None
+
+
+    def update_application_yaml(yaml_text, targets, new_image):
+        lines = yaml_text.splitlines(keepends=True)
+        target_set = set(targets)
+        matched = {}
+        changes = {}
+        app_meta_name = app_name
+        found_app_doc = False
+
+        for doc_start, doc_end in split_yaml_docs(lines):
+            doc_api = ""
+            doc_kind = ""
+            for i in range(doc_start, doc_end):
+                if is_ignored(lines[i]) or indent_of(lines[i]) != 0:
+                    continue
+                k, v = split_kv(lines[i])
+                if k == "apiVersion":
+                    doc_api = parse_yaml_scalar(v)[0] or ""
+                elif k == "kind":
+                    doc_kind = parse_yaml_scalar(v)[0] or ""
+            if doc_kind != "Application" or not doc_api.startswith("core.oam.dev/"):
+                continue
+
+            found_app_doc = True
+            meta_rng = find_top_block(lines, doc_start, doc_end, "metadata")
+            if meta_rng:
+                ms, me = meta_rng
+                meta_indent = None
+                for i in range(ms, me):
+                    if is_ignored(lines[i]):
+                        continue
+                    ind = indent_of(lines[i])
+                    if meta_indent is None:
+                        meta_indent = ind
+                    if ind == meta_indent:
+                        k, v = split_kv(lines[i][ind:])
+                        if k == "name":
+                            parsed = parse_yaml_scalar(v)[0]
+                            if parsed:
+                                app_meta_name = parsed
+                            break
+
+            spec_rng = find_top_block(lines, doc_start, doc_end, "spec")
+            if not spec_rng:
+                continue
+            ss, se = spec_rng
+            spec_indent = None
+            comp_rng = None
+            for i in range(ss, se):
+                if is_ignored(lines[i]):
+                    continue
+                ind = indent_of(lines[i])
+                if spec_indent is None:
+                    spec_indent = ind
+                if ind == spec_indent:
+                    k, v = split_kv(lines[i][ind:])
+                    if k == "components" and (not v.strip() or v.strip().startswith("#")):
+                        cend = se
+                        for j in range(i + 1, se):
+                            if is_ignored(lines[j]):
+                                continue
+                            jind = indent_of(lines[j])
+                            js = lines[j][jind:].rstrip("\r\n")
+                            if jind < spec_indent:
+                                cend = j
+                                break
+                            if jind == spec_indent and not (js.startswith("- ") or js == "-"):
+                                cend = j
+                                break
+                        comp_rng = (i + 1, cend)
+                        break
+
+            if not comp_rng:
+                continue
+            cs, ce = comp_rng
+            dash_indent = None
+            item_starts = []
+            for i in range(cs, ce):
+                if is_ignored(lines[i]):
+                    continue
+                ind = indent_of(lines[i])
+                rest = lines[i][ind:].rstrip("\r\n")
+                if dash_indent is None:
+                    if not (rest.startswith("- ") or rest == "-"):
+                        break
+                    dash_indent = ind
+                if ind == dash_indent and (rest.startswith("- ") or rest == "-"):
+                    item_starts.append(i)
+
+            for idx_pos, blk_start in enumerate(item_starts):
+                blk_end = item_starts[idx_pos + 1] if idx_pos + 1 < len(item_starts) else ce
+                after_dash = lines[blk_start][dash_indent + 1 :]
+                direct_fields = []
+                field_indent = None
+                if after_dash.strip() and not after_dash.lstrip(" ").startswith("#"):
+                    extra_ws = len(after_dash) - len(after_dash.lstrip(" "))
+                    field_indent = dash_indent + 1 + extra_ws
+                    direct_fields.append((blk_start, after_dash.lstrip(" ")))
+                for i in range(blk_start + 1, blk_end):
+                    if is_ignored(lines[i]):
+                        continue
+                    ind = indent_of(lines[i])
+                    if field_indent is None:
+                        field_indent = ind
+                    if ind == field_indent:
+                        direct_fields.append((i, lines[i][ind:]))
+
+                comp_name = None
+                prop_rng = None
+                for fpos, (fidx, ftext) in enumerate(direct_fields):
+                    k, v = split_kv(ftext)
+                    if k == "name":
+                        comp_name = parse_yaml_scalar(v)[0]
+                    elif k == "properties" and (not v.strip() or v.strip().startswith("#")):
+                        next_idx = direct_fields[fpos + 1][0] if fpos + 1 < len(direct_fields) else blk_end
+                        prop_rng = (fidx + 1, next_idx)
+
+                if comp_name not in target_set or not prop_rng:
+                    continue
+
+                ps, pe = prop_rng
+                prop_indent = None
+                for i in range(ps, pe):
+                    if is_ignored(lines[i]):
+                        continue
+                    ind = indent_of(lines[i])
+                    if prop_indent is None:
+                        if ind <= field_indent:
+                            break
+                        prop_indent = ind
+                    if ind == prop_indent:
+                        k, v = split_kv(lines[i][ind:])
+                        if k == "image":
+                            old_img, trailing = parse_yaml_scalar(v)
+                            if old_img is None:
+                                break
+                            matched[comp_name] = old_img
+                            if old_img != new_image:
+                                nl = "\r\n" if lines[i].endswith("\r\n") else ("\n" if lines[i].endswith("\n") else "")
+                                lines[i] = f'{" " * prop_indent}image: "{new_image}"{trailing}{nl}'
+                                changes[comp_name] = (old_img, new_image)
+                            break
+            break
+
+        if not found_app_doc:
+            print(f"ERROR: No KubeVela Application document found in {app_yaml_path}", file=sys.stderr)
+            sys.exit(1)
+        missing = [c for c in targets if c not in matched]
+        if missing:
+            print(
+                f"ERROR: Component(s) {missing} with properties.image not found in {app_yaml_path}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        return "".join(lines), app_meta_name, changes
+
+
+    def update_result_json(json_text, app_meta_name, changes):
+        data = json.loads(json_text)
+        if not isinstance(data, list):
+            return None
+        modified = False
+        for obj in data:
+            if not isinstance(obj, dict):
+                continue
+            if obj.get("kind") != "Application":
+                continue
+            if not str(obj.get("apiVersion", "")).startswith("core.oam.dev/"):
+                continue
+            meta = obj.get("metadata") or {}
+            if meta.get("name") != app_meta_name:
+                continue
+            comps = (obj.get("spec") or {}).get("components")
+            if not isinstance(comps, list):
+                continue
+            for comp in comps:
+                if not isinstance(comp, dict):
+                    continue
+                cname = comp.get("name")
+                if cname not in changes:
+                    continue
+                old_img, new_img = changes[cname]
+                props = comp.get("properties")
+                if isinstance(props, dict) and props.get("image") == old_img:
+                    props["image"] = new_img
+                    modified = True
+        if not modified:
+            return None
+        return json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+    _, main_ref = gh_api("GET", "/git/ref/heads/main")
+    main_sha = main_ref["object"]["sha"]
+    _, main_commit = gh_api("GET", f"/git/commits/{main_sha}")
+    base_tree_sha = main_commit["tree"]["sha"]
+
+    app_yaml = get_repo_file(app_yaml_path, main_sha)
+    if app_yaml is None:
+        print(f"INFO: {app_yaml_path} not found on main (app not promoted to production yet); skipping PR.")
+        sys.exit(0)
+
+    new_app_yaml, app_meta_name, changes = update_application_yaml(app_yaml, target_components, image_ref)
+    if not changes:
+        print(f"INFO: All target components {target_components} already use {image_ref}; no PR needed.")
+        sys.exit(0)
+
+    updated_files = {app_yaml_path: new_app_yaml}
+    for rpath in result_json_paths:
+        raw_json = get_repo_file(rpath, main_sha)
+        if raw_json is None:
+            continue
+        new_json = update_result_json(raw_json, app_meta_name, changes)
+        if new_json is not None and new_json != raw_json:
+            updated_files[rpath] = new_json
+
+    pr_title = f"chore({app_name}): イメージを sha-{short_sha} へ更新"
+
+    head_query = urllib.parse.quote(f"{platform_owner}:{pr_branch}", safe="")
+    _, open_prs = gh_api("GET", f"/pulls?state=open&head={head_query}&base=main")
+    existing_pr = open_prs[0] if isinstance(open_prs, list) and open_prs else None
+    if existing_pr and existing_pr.get("title") == pr_title:
+        pr_head_sha = (existing_pr.get("head") or {}).get("sha", "")
+        if pr_head_sha and all(get_repo_file(p, pr_head_sha) == content for p, content in updated_files.items()):
+            print(f"INFO: Open PR #{existing_pr['number']} already up to date with {image_ref}; skipping.")
+            sys.exit(0)
+
+    tree_entries = []
+    for rel_path, content in updated_files.items():
+        _, blob = gh_api("POST", "/git/blobs", {"content": content, "encoding": "utf-8"})
+        tree_entries.append({"path": rel_path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+
+    _, new_tree = gh_api("POST", "/git/trees", {"base_tree": base_tree_sha, "tree": tree_entries})
+
+    commit_lines = [
+        pr_title,
+        "",
+        f"App: {app_name}",
+        f"Commit: {commit_sha}",
+        f"Components: {', '.join(changes.keys())}",
+    ]
+    _, new_commit = gh_api(
+        "POST",
+        "/git/commits",
+        {"message": "\n".join(commit_lines), "tree": new_tree["sha"], "parents": [main_sha]},
+    )
+    new_commit_sha = new_commit["sha"]
+
+    ref_status, _ = gh_api("GET", f"/git/ref/heads/{pr_branch}", allow_status=(404,))
+    if ref_status == 200:
+        gh_api("PATCH", f"/git/refs/heads/{pr_branch}", {"sha": new_commit_sha, "force": True})
+        created_branch = False
+    else:
+        gh_api("POST", "/git/refs", {"ref": f"refs/heads/{pr_branch}", "sha": new_commit_sha})
+        created_branch = True
+
+    rows = "\n".join(f"| `{c}` | `{old}` | `{new}` |" for c, (old, new) in changes.items())
+    build_meta = [f"- **対象アプリ**: `{app_name}` (`prod-{app_name}`)", f"- **コミット SHA**: `{commit_sha}`"]
+    if branch_built:
+        build_meta.append(f"- **ビルド元ブランチ**: `{branch_built}`")
+    if build_id and build_region:
+        build_url = f"https://console.cloud.google.com/cloud-build/builds;region={build_region}/{build_id}?project={project_id}"
+        build_meta.append(f"- **Cloud Build ログ**: [ビルド詳細を開く]({build_url})")
+
+    pr_body = "\n".join(
+        [
+            "Cloud Build のアプリビルド完了に伴い、本番コンテナイメージを更新する自動 PR です（Dev 環境の起動有無に関わらず自動作成されます）。",
+            "",
+            *build_meta,
+            "",
+            "## 更新対象コンポーネント",
+            "",
+            "| コンポーネント | 更新前 | 更新後 |",
+            "| :------------- | :----- | :----- |",
+            rows,
+            "",
+            "## マージ後の反映",
+            "",
+            f"- この PR を `main` へマージすると `manifest-sync` Cloud Build → Config Sync 経由で `prod-{app_name}` へ自動反映されます。",
+            "- マージ前に追加コミットが push された場合は、この PR ブランチが最新コミットへ自動更新されます。",
+        ]
+    )
+
+    if existing_pr:
+        _, pr = gh_api("PATCH", f"/pulls/{existing_pr['number']}", {"title": pr_title, "body": pr_body})
+        print(f"Updated PR #{pr['number']}: {pr.get('html_url', '')}")
+    else:
+        pr_status, pr = gh_api(
+            "POST",
+            "/pulls",
+            {"title": pr_title, "head": pr_branch, "base": "main", "body": pr_body},
+            allow_status=(400, 403, 404, 422),
+        )
+        if pr_status not in (200, 201):
+            if created_branch:
+                gh_api("DELETE", f"/git/refs/heads/{pr_branch}", allow_status=(404, 422))
+            print(f"ERROR: Failed to create Pull Request (HTTP {pr_status}): {pr}", file=sys.stderr)
+            sys.exit(1)
+        print(f"Created PR #{pr['number']}: {pr.get('html_url', '')}")
   PY
 }
 
@@ -276,6 +789,18 @@ resource "google_secret_manager_secret_iam_member" "app_builder_velaux_webhook" 
   member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
 }
 
+# 本番イメージ更新 PR 有効アプリ（prod_pr_components 指定時）向けに、
+# 既存の vela-promote-github-token（k8s-platform の Contents / Pull requests: RW）の
+# 読み取り権限だけを app-builder-sa へ単一 Secret 単位で付与する。
+resource "google_secret_manager_secret_iam_member" "app_builder_prod_pr_github_token" {
+  count = length(local.prod_pr_apps) > 0 ? 1 : 0
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.vela_promote_github_token.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
+}
+
 # =============================================================================
 # アプリ用 Cloud Build 第 2 世代リポジトリリンクとトリガー
 #
@@ -348,10 +873,10 @@ resource "google_cloudbuild_trigger" "app_build" {
         ]
       }
 
-      # Webhook 通知より先に Artifact Registry へ push 完了させておく
-      # （build.images の自動 push は全 step 終了後に走るため、通知後にイメージ未存在になるのを防ぐ）
+      # Webhook 通知や本番イメージ更新 PR 作成より先に Artifact Registry へ push 完了させておく
+      # （build.images の自動 push は全 step 終了後に走るため、通知・PR 作成後にイメージ未存在になるのを防ぐ）
       dynamic "step" {
-        for_each = local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0 ? [1] : []
+        for_each = (local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0) || length(each.value.prod_pr_components) > 0 ? [1] : []
         content {
           id   = "push-sha"
           name = "gcr.io/cloud-builders/docker"
@@ -360,7 +885,7 @@ resource "google_cloudbuild_trigger" "app_build" {
       }
 
       dynamic "step" {
-        for_each = local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0 ? [1] : []
+        for_each = (local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0) || length(each.value.prod_pr_components) > 0 ? [1] : []
         content {
           id   = "push-latest"
           name = "gcr.io/cloud-builders/docker"
@@ -375,6 +900,7 @@ resource "google_cloudbuild_trigger" "app_build" {
           id         = "notify-velaux"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
           entrypoint = "python3"
+          wait_for   = ["push-sha", "push-latest"]
           secret_env = [
             "CF_ACCESS_CLIENT_ID",
             "CF_ACCESS_CLIENT_SECRET",
@@ -389,6 +915,31 @@ resource "google_cloudbuild_trigger" "app_build" {
             "PROJECT_ID=$PROJECT_ID",
           ]
           args = ["-c", local.velaux_webhook_notify_script]
+        }
+      }
+
+      # Dev 環境の起動有無に関わらず、k8s-platform 側（components/apps/<app>/base/application.yaml と _result.json）の
+      # イメージを :sha-$COMMIT_SHA へ更新する本番用 PR（chore/bump-<app>-image）を自動作成・更新する
+      dynamic "step" {
+        for_each = length(each.value.prod_pr_components) > 0 ? [1] : []
+        content {
+          id         = "open-prod-pr"
+          name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+          entrypoint = "python3"
+          wait_for   = ["push-sha", "push-latest"]
+          env = [
+            "GITHUB_TOKEN_SECRET=${google_secret_manager_secret.vela_promote_github_token.secret_id}",
+            "PROJECT_ID=$PROJECT_ID",
+            "PLATFORM_REPO=${var.github_platform_repo}",
+            "APP_NAME=${each.key}",
+            "BRANCH_NAME=$BRANCH_NAME",
+            "COMMIT_SHA=$COMMIT_SHA",
+            "IMAGE_REF=${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA",
+            "PROD_PR_COMPONENTS=${join(",", each.value.prod_pr_components)}",
+            "BUILD_ID=$BUILD_ID",
+            "BUILD_REGION=${var.region}",
+          ]
+          args = ["-c", local.prod_image_pr_script]
         }
       }
 
@@ -428,5 +979,6 @@ resource "google_cloudbuild_trigger" "app_build" {
     google_secret_manager_secret_iam_member.app_builder_cf_client_id,
     google_secret_manager_secret_iam_member.app_builder_cf_client_secret,
     google_secret_manager_secret_iam_member.app_builder_velaux_webhook,
+    google_secret_manager_secret_iam_member.app_builder_prod_pr_github_token,
   ]
 }
