@@ -38,6 +38,11 @@ locals {
   notify_velaux_sha256    = sha256(local.notify_velaux_content)
   sync_prod_image_sha256  = sha256(local.sync_prod_image_content)
 
+  # gcr.io/google.com/cloudsdktool/cloud-sdk:slim はシステム python3 を削除しており、
+  # 同梱 Python が /usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3 に配置される
+  # （公式 debian_slim/Dockerfile でもこのパスと `! command -v python3` を明示検証している）。
+  cloud_sdk_python = "/usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3"
+
   # 専用 GCS バケットから対象 Python スクリプトを取得し、SHA-256 検証のうえ実行する共通 1 行ランナー。
   # NOTE: Cloud Build インライン args の `$VAR` 置換と 10,000 バイト上限を避けるため、
   #       スクリプト本体は terraform/scripts/*.py -> 専用 GCS バケットで配信し、ここには `$` を含めない。
@@ -381,7 +386,7 @@ resource "google_cloudbuild_trigger" "app_build" {
         content {
           id         = "notify-velaux"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
-          entrypoint = "python3"
+          entrypoint = local.cloud_sdk_python
           wait_for   = ["push-sha", "push-latest"]
           secret_env = [
             "CF_ACCESS_CLIENT_ID",
@@ -409,7 +414,7 @@ resource "google_cloudbuild_trigger" "app_build" {
         content {
           id         = "sync-prod-image"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
-          entrypoint = "python3"
+          entrypoint = local.cloud_sdk_python
           wait_for   = ["push-sha", "push-latest"]
           env = [
             "SCRIPT_URI=gs://${google_storage_bucket.app_build_scripts[0].name}/${google_storage_bucket_object.sync_prod_image_script[0].name}",
