@@ -24,6 +24,17 @@
 # 手順は docs/BACKUP.md。
 # =============================================================================
 
+locals {
+  monitored_backup_cronjobs = [
+    "db-backup",
+    "manifest-backup",
+    "pvc-backup",
+    "restic-maintenance",
+    "backup-watchdog",
+  ]
+  monitored_backup_cronjobs_regex = join("|", local.monitored_backup_cronjobs)
+}
+
 resource "google_monitoring_notification_channel" "backup_alert_email" {
   count = var.alert_email != "" ? 1 : 0
 
@@ -60,12 +71,12 @@ resource "google_monitoring_alert_policy" "backup_job_failed" {
         (
           (
             jsonPayload.involvedObject.kind="Job"
-            AND jsonPayload.involvedObject.name=~"^(db-backup|manifest-backup|pvc-backup|restic-maintenance|backup-watchdog)-"
+            AND jsonPayload.involvedObject.name=~"^(${local.monitored_backup_cronjobs_regex})-"
             AND jsonPayload.reason=("BackoffLimitExceeded" OR "DeadlineExceeded" OR "FailedCreate")
           )
           OR (
             jsonPayload.involvedObject.kind="CronJob"
-            AND jsonPayload.involvedObject.name=~"^(db-backup|manifest-backup|pvc-backup|restic-maintenance|backup-watchdog)$"
+            AND jsonPayload.involvedObject.name=~"^(${local.monitored_backup_cronjobs_regex})$"
             AND jsonPayload.reason="FailedCreate"
           )
         )
@@ -90,7 +101,7 @@ resource "google_monitoring_alert_policy" "backup_job_failed" {
   documentation {
     mime_type = "text/markdown"
     content   = <<-EOT
-      infra namespace のバックアップ Job が失敗しました（db-backup / manifest-backup / pvc-backup / restic-maintenance / backup-watchdog）。
+      infra namespace のバックアップ Job が失敗しました（${join(" / ", local.monitored_backup_cronjobs)}）。
 
       Job 名が `backup-watchdog-` で始まる場合は、バックアップが取られていない状態です。
       監視（6 時間ごと）が、次のどれかを見つけました: CronJob が一時停止中（spec.suspend）、CronJob が無い、

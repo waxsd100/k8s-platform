@@ -5,75 +5,26 @@
 # 中身の出どころ:
 #   cloudflare-api-token          手動（Terraform 自身が読むため鶏と卵）
 #   cloudflared-tunnel-token      Terraform が書く (cloudflare-tunnel.tf)
-#   vela-promote-github-token     手動（Fine-grained PAT）
+#   vela-promote-github-token     手動（Fine-grained PAT。vela-promote と本番イメージ自動更新で共用）
 #   restic-repository-password / restic-rest-server-password  Terraform が生成 (backup.tf)
+#   velaux-webhook-cf-* / velaux-webhook-*  Cloud Build Dev 自動デプロイ用 (app-builds.tf)
 #
 # 保存場所は var.region (asia-northeast1) だけに固定する（user_managed）。
 # auto にすると Google が複数のリージョンへ複製し、保存場所を選べない。
 
-resource "google_secret_manager_secret" "cloudflare_api_token" {
-  secret_id = "cloudflare-api-token"
-  replication {
-    user_managed {
-      replicas {
-        location = var.region
-      }
-    }
-  }
-
-  depends_on = [google_project_service.enabled_apis]
-}
-
-# NOTE: cloudflare-zone-id の Secret はここにあったが削除した。
-#       Terraform はこの値を Secret Manager からは読まず、変数
-#       var.cloudflare_zone_id だけを入力にしている。Secret に入れても
-#       どこからも参照されず、「手順書どおりに入れたのに Cloudflare の
-#       リソースが 1 つも作られない」という無言の失敗を招いていた。
-#       Zone ID は機密ではないので変数で渡す。
-
-# cloudflared (Cloudflare Tunnel) のトークン
-# cloudflare_manage_tunnel = true（既定）なら cloudflare-tunnel.tf が
-# トンネルを作り、この Secret に版を自動で追加する。手でコピーする必要はない。
-resource "google_secret_manager_secret" "cloudflared_tunnel_token" {
-  secret_id = "cloudflared-tunnel-token"
-  replication {
-    user_managed {
-      replicas {
-        location = var.region
-      }
-    }
-  }
-
-  depends_on = [google_project_service.enabled_apis]
-}
-
-# 昇格 PR・本番イメージ自動更新のための GitHub トークン
-# 値は Fine-grained PAT（k8s-platform の Contents / Pull requests: Read and write）を
-# 手動で登録する（vela-promote と、prod_deploy_components 有効時の app-builder-sa で共用）
-resource "google_secret_manager_secret" "vela_promote_github_token" {
-  secret_id = "vela-promote-github-token"
-  replication {
-    user_managed {
-      replicas {
-        location = var.region
-      }
-    }
-  }
-
-  depends_on = [google_project_service.enabled_apis]
-}
-
-# =============================================================================
-# ESO (External Secrets Operator) の読み取り権限
-# =============================================================================
-
+# NOTE: cloudflare-zone-id の Secret は以前ここにあったが削除した（機密ではないため var.cloudflare_zone_id で渡す）。
 locals {
-  # Workload Identity Federation for GKE の直接プリンシパル（ESO）
-  eso_principal = join("", [
-    "principal://iam.googleapis.com/projects/${data.google_project.project.number}",
-    "/locations/global/workloadIdentityPools/${var.project_id}.svc.id.goog",
-    "/subject/ns/external-secrets/sa/external-secrets",
+  static_secret_ids = toset([
+    # 手動で登録する Cloudflare API トークン（ESO からは読めない）
+    "cloudflare-api-token",
+    # cloudflared (Cloudflare Tunnel) のトークン（cloudflare_manage_tunnel = true なら自動書込）
+    "cloudflared-tunnel-token",
+    # 昇格 PR・本番イメージ自動更新用の GitHub Fine-grained PAT（k8s-platform Contents / Pull requests: RW）
+    "vela-promote-github-token",
   ])
+
+  # Workload Identity Federation for GKE の直接プリンシパル（ESO）
+  eso_principal = "${local.wi_principal_prefix}/ns/external-secrets/sa/external-secrets"
 
   # ESO が読んでよい基盤の Secret。ExternalSecret（components/infrastructure/*/base/external-secret.yaml）が
   # remoteRef.key で参照するものと一致させる。基盤の新しい Secret を ExternalSecret で使うときは、ここに足す。
@@ -82,12 +33,46 @@ locals {
   # NOTE: 静的キーの map で各 Secret リソースの secret_id を参照することで、
   #       新規構築時の作成順序を保証しつつ for_each キーを plan 時に確定させる。
   eso_platform_secrets = {
-    "cloudflared-tunnel-token"    = google_secret_manager_secret.cloudflared_tunnel_token.secret_id
-    "vela-promote-github-token"   = google_secret_manager_secret.vela_promote_github_token.secret_id
+    "cloudflared-tunnel-token"    = google_secret_manager_secret.static["cloudflared-tunnel-token"].secret_id
+    "vela-promote-github-token"   = google_secret_manager_secret.static["vela-promote-github-token"].secret_id
     "restic-repository-password"  = google_secret_manager_secret.restic_repository_password.secret_id
     "restic-rest-server-password" = google_secret_manager_secret.restic_rest_server_password.secret_id
   }
 }
+
+resource "google_secret_manager_secret" "static" {
+  for_each = local.static_secret_ids
+
+  secret_id = each.key
+  replication {
+    user_managed {
+      replicas {
+        location = var.region
+      }
+    }
+  }
+
+  depends_on = [google_project_service.enabled_apis]
+}
+
+moved {
+  from = google_secret_manager_secret.cloudflare_api_token
+  to   = google_secret_manager_secret.static["cloudflare-api-token"]
+}
+
+moved {
+  from = google_secret_manager_secret.cloudflared_tunnel_token
+  to   = google_secret_manager_secret.static["cloudflared-tunnel-token"]
+}
+
+moved {
+  from = google_secret_manager_secret.vela_promote_github_token
+  to   = google_secret_manager_secret.static["vela-promote-github-token"]
+}
+
+# =============================================================================
+# ESO (External Secrets Operator) の読み取り権限
+# =============================================================================
 
 # ESO に付ける基盤 Secret ごとの読み取り権限（Secret 単位のリソース IAM）。
 # 以前はプロジェクト IAM の condition に || で並べていたが、IAM 条件の論理演算子上限（12 個）に
@@ -112,6 +97,8 @@ resource "google_secret_manager_secret_iam_member" "eso_platform_secret_accessor
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
   member    = local.eso_principal
+
+  depends_on = [google_container_cluster.primary]
 }
 
 # 昇格した本番アプリの Secret（名前は prod-<app>_<名前>、手動作成）だけを
@@ -136,7 +123,10 @@ resource "google_project_iam_member" "eso_secret_accessor" {
     expression  = "resource.name.startsWith(\"projects/${data.google_project.project.number}/secrets/prod-\")"
   }
 
-  depends_on = [google_project_service.enabled_apis]
+  depends_on = [
+    google_project_service.enabled_apis,
+    google_container_cluster.primary,
+  ]
 }
 
 # Secret Manager の読み取り（DATA_READ）を監査ログに残す。Secret の読み取りは数が少ないので、全件記録しても量は小さい。
@@ -153,7 +143,7 @@ resource "google_project_iam_audit_config" "secretmanager_data_read" {
 }
 
 # Cloud Storage の読み取り（DATA_READ）を監査ログに残す。
-# Terraform state バケット（wax100-tfstate、平文の秘密を含む）への読み取りや、
+# Terraform state バケット（<project>-tfstate、平文の秘密を含む）への読み取りや、
 # 想定外のプリンシパルによるバックアップバケット読み取りを検知できるようにする。
 resource "google_project_iam_audit_config" "storage_data_read" {
   project = var.project_id
@@ -171,11 +161,11 @@ resource "google_project_iam_audit_config" "storage_data_read" {
 # user: / serviceAccount: / group: 等の Google ID 向けであり federated principal:// は
 # 適用時エラー（INVALID_ARGUMENT）になりうるため、Cloud Logging の除外フィルタで
 # restic 用バケットへの定常読み取りだけを取り込みから除外する。
-# これにより wax100-tfstate への読み取りや、restic 以外のプリンシパルによる読み取りはすべて残る。
+# これにより <project>-tfstate への読み取りや、restic 以外のプリンシパルによる読み取りはすべて残る。
 resource "google_logging_project_exclusion" "exclude_restic_gcs_data_read" {
   name        = "exclude-restic-gcs-data-read"
   project     = var.project_id
-  description = "storage.googleapis.com の DATA_READ 監査ログのうち、restic の GCS FUSE 定常読み取りだけを除外する（wax100-tfstate 等の監査は維持）"
+  description = "storage.googleapis.com の DATA_READ 監査ログのうち、restic の GCS FUSE 定常読み取りだけを除外する（${var.project_id}-tfstate 等の監査は維持）"
 
   filter = <<-EOT
     logName="projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Fdata_access"
@@ -183,8 +173,7 @@ resource "google_logging_project_exclusion" "exclude_restic_gcs_data_read" {
     resource.type="gcs_bucket"
     resource.labels.bucket_name="${google_storage_bucket.main.name}"
     (
-      protoPayload.authenticationInfo.principalSubject="principal://iam.googleapis.com/projects/${data.google_project.project.number}/locations/global/workloadIdentityPools/${var.project_id}.svc.id.goog/subject/ns/infra/sa/restic-rest-server"
-      OR protoPayload.authenticationInfo.principalSubject="principal://iam.googleapis.com/projects/${data.google_project.project.number}/locations/global/workloadIdentityPools/${var.project_id}.svc.id.goog/subject/ns/infra/sa/restic-maintenance"
+      ${join("\n      OR ", [for sa in local.restic_gcs_service_accounts : "protoPayload.authenticationInfo.principalSubject=\"${local.wi_principal_prefix}/ns/infra/sa/${sa}\""])}
     )
   EOT
 

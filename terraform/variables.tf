@@ -46,6 +46,11 @@ variable "subnet_main_cidr" {
   type        = string
   description = "Primary range of the node subnet. Must not overlap pods_cidr, services_cidr or master_ipv4_cidr_block."
   default     = "10.0.0.0/22"
+
+  validation {
+    condition     = can(cidrhost(var.subnet_main_cidr, 0)) && !strcontains(var.subnet_main_cidr, ":")
+    error_message = "subnet_main_cidr は有効な IPv4 CIDR（例: 10.0.0.0/22）で指定してください。"
+  }
 }
 
 variable "pods_cidr" {
@@ -54,12 +59,22 @@ variable "pods_cidr" {
   type        = string
   description = "Secondary range for Pods (GKE alias IPs)."
   default     = "10.4.0.0/14"
+
+  validation {
+    condition     = can(cidrhost(var.pods_cidr, 0)) && !strcontains(var.pods_cidr, ":")
+    error_message = "pods_cidr は有効な IPv4 CIDR（例: 10.4.0.0/14）で指定してください。"
+  }
 }
 
 variable "services_cidr" {
   type        = string
   description = "Secondary range for Services (GKE alias IPs)."
   default     = "10.8.0.0/20"
+
+  validation {
+    condition     = can(cidrhost(var.services_cidr, 0)) && !strcontains(var.services_cidr, ":")
+    error_message = "services_cidr は有効な IPv4 CIDR（例: 10.8.0.0/20）で指定してください。"
+  }
 }
 
 # =============================================================================
@@ -93,6 +108,11 @@ variable "master_ipv4_cidr_block" {
   type        = string
   description = "CIDR for the GKE control plane's private (IP) endpoint, reachable from inside the VPC."
   default     = "172.16.0.0/28"
+
+  validation {
+    condition     = can(cidrhost(var.master_ipv4_cidr_block, 0)) && !strcontains(var.master_ipv4_cidr_block, ":")
+    error_message = "master_ipv4_cidr_block は有効な IPv4 CIDR（例: 172.16.0.0/28）で指定してください。"
+  }
 }
 
 variable "master_authorized_cidrs" {
@@ -102,6 +122,11 @@ variable "master_authorized_cidrs" {
   }))
   description = "CIDRs allowed to reach the control plane. Empty means no allowlisted source beyond GKE's own ranges (nodes, Pods, Services) and internal VPC addresses."
   default     = []
+
+  validation {
+    condition     = alltrue([for c in var.master_authorized_cidrs : can(cidrhost(c.cidr_block, 0)) && !strcontains(c.cidr_block, ":")])
+    error_message = "master_authorized_cidrs の各 cidr_block は有効な IPv4 CIDR（例: 203.0.113.0/24）で指定してください。"
+  }
 }
 
 # =============================================================================
@@ -127,6 +152,11 @@ variable "platform_pool_max_nodes" {
   type        = number
   description = "Maximum node count for the platform pool. Kept small on purpose: a single pool lets the autoscaler consolidate, which it cannot do across several pools."
   default     = 3
+
+  validation {
+    condition     = var.platform_pool_max_nodes >= 1 && floor(var.platform_pool_max_nodes) == var.platform_pool_max_nodes
+    error_message = "platform_pool_max_nodes は 1 以上の整数で指定してください。"
+  }
 }
 
 variable "apps_pool_machine_type" {
@@ -139,6 +169,11 @@ variable "apps_pool_max_nodes" {
   type        = number
   description = "Maximum node count for the apps pool (scales down to 0 when idle)"
   default     = 3
+
+  validation {
+    condition     = var.apps_pool_max_nodes >= 1 && floor(var.apps_pool_max_nodes) == var.apps_pool_max_nodes
+    error_message = "apps_pool_max_nodes は 1 以上の整数で指定してください。"
+  }
 }
 
 variable "readonly_viewer_enabled" {
@@ -185,18 +220,33 @@ variable "velaux_hostname" {
   type        = string
   description = "Public hostname served through Cloudflare Tunnel for the VelaUX UI."
   default     = "vela.wax100.io"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.velaux_hostname))
+    error_message = "velaux_hostname は有効な小文字 FQDN（例: vela.wax100.io）で指定してください。"
+  }
 }
 
 variable "dashboard_hostname" {
   type        = string
   description = "Public hostname served through Cloudflare Tunnel for the Headlamp dashboard."
   default     = "dashboard.wax100.io"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.dashboard_hostname))
+    error_message = "dashboard_hostname は有効な小文字 FQDN（例: dashboard.wax100.io）で指定してください。"
+  }
 }
 
 variable "backup_hostname" {
   type        = string
   description = "Public hostname served through Cloudflare Tunnel for the Backrest UI."
   default     = "backup.wax100.io"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.backup_hostname))
+    error_message = "backup_hostname は有効な小文字 FQDN（例: backup.wax100.io）で指定してください。"
+  }
 }
 
 variable "platform_admin_emails" {
@@ -242,6 +292,11 @@ variable "apps_domain" {
   type        = string
   description = "Wildcard domain that routes to ingress-nginx. Apps are published at <app>.<apps_domain>."
   default     = "wax100.io"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.apps_domain))
+    error_message = "apps_domain は有効な小文字ドメイン名（例: wax100.io）で指定してください。"
+  }
 }
 
 variable "cloudflare_manage_tunnel" {
@@ -254,6 +309,11 @@ variable "cloudflare_tunnel_id" {
   type        = string
   description = "Existing Cloudflare Tunnel ID. Only used when cloudflare_manage_tunnel = false."
   default     = ""
+
+  validation {
+    condition     = var.cloudflare_tunnel_id == "" || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.cloudflare_tunnel_id))
+    error_message = "cloudflare_tunnel_id は空にするか、UUID 形式（xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）で指定してください。"
+  }
 }
 
 # 既定は true。cloudflare-api-token には「Zone / Zone Settings: Edit」が必須で、
@@ -283,6 +343,14 @@ variable "cloudflare_access_allowed_idps" {
   # (Instant Auth / auto_redirect_to_identity)。Cloudflare はこれを IdP が 1 つの場合の設定としている。
   description = "Cloudflare Access identity provider IDs allowed for the platform admin apps (VelaUX, Headlamp, Backrest). Exactly one enables instant auth."
   default     = []
+
+  validation {
+    condition = (
+      length(var.cloudflare_access_allowed_idps) == length(distinct(var.cloudflare_access_allowed_idps)) &&
+      alltrue([for idp in var.cloudflare_access_allowed_idps : can(regex("^\\S+$", idp))])
+    )
+    error_message = "cloudflare_access_allowed_idps には空白を含まない重複のない IdP ID を指定してください。"
+  }
 }
 
 # =============================================================================
@@ -406,6 +474,14 @@ variable "app_build_triggers" {
     ])
     error_message = "app_build_triggers の prod_deploy_mode には \"pr\"（PR 作成・更新）または \"direct\"（main へ直接コミット）を指定してください。"
   }
+
+  validation {
+    condition = alltrue([
+      for _, v in var.app_build_triggers :
+      v.cloudbuild_filename == null || (length(v.auto_deploy_components) == 0 && length(v.prod_deploy_components) == 0)
+    ])
+    error_message = "app_build_triggers で cloudbuild_filename を指定する場合、auto_deploy_components および prod_deploy_components は指定できません（カスタム Cloud Build 定義では自動デプロイステップは生成されないため）。"
+  }
 }
 
 # =============================================================================
@@ -463,7 +539,7 @@ variable "access_protected_apps" {
   validation {
     condition = alltrue([
       for k, v in var.access_protected_apps :
-      !v.protect_dev || (!startswith(k, "dev-") && (v.hostname == null || !startswith(v.hostname, "dev-")))
+      v.protect_dev ? (!startswith(k, "dev-") && (v.hostname == null ? true : !startswith(v.hostname, "dev-"))) : true
     ])
     error_message = "access_protected_apps で protect_dev = true を指定する場合、キーおよび hostname に dev- 接頭辞は付けられません。"
   }

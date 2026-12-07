@@ -31,20 +31,11 @@ locals {
     : var.cloudflare_tunnel_id
   )
 
-  # クラスタ内の転送先
-  velaux_service   = "http://velaux-server.vela-system.svc.cluster.local:8000"
-  headlamp_service = "http://headlamp.headlamp.svc.cluster.local:80"
-  backrest_service = "http://backrest.infra.svc.cluster.local:9898"
-  nginx_service    = "http://ingress-nginx-controller.infra.svc.cluster.local:80"
+  tunnel_cname_target = "${local.cloudflare_tunnel_id}.cfargotunnel.com"
+
+  nginx_service = "http://ingress-nginx-controller.infra.svc.cluster.local:80"
 
   # Access を通っていないリクエストは cloudflared で落とす（エッジの設定ミスへの保険）
-  velaux_origin_request = local.cloudflare_access_enabled ? {
-    access = {
-      required  = true
-      team_name = var.cloudflare_access_team_name
-      aud_tag   = [cloudflare_zero_trust_access_application.velaux[0].aud]
-    }
-  } : null
   velaux_webhook_origin_request = local.velaux_webhook_access_enabled ? {
     access = {
       required  = true
@@ -52,20 +43,21 @@ locals {
       aud_tag   = [cloudflare_zero_trust_access_application.velaux_webhook[0].aud]
     }
   } : null
-  dashboard_origin_request = local.cloudflare_access_enabled ? {
-    access = {
-      required  = true
-      team_name = var.cloudflare_access_team_name
-      aud_tag   = [cloudflare_zero_trust_access_application.dashboard[0].aud]
+
+  # プラットフォーム管理 UI 3 種のトンネルルール（ワイルドカードより前に固定順で配置）
+  platform_ui_ingress_rules = [
+    for key in local.platform_admin_ui_order : {
+      hostname = local.platform_admin_uis[key].hostname
+      service  = local.platform_admin_uis[key].service
+      origin_request = local.cloudflare_access_enabled ? {
+        access = {
+          required  = true
+          team_name = var.cloudflare_access_team_name
+          aud_tag   = [cloudflare_zero_trust_access_application.platform_ui[key].aud]
+        }
+      } : null
     }
-  } : null
-  backup_origin_request = local.cloudflare_access_enabled ? {
-    access = {
-      required  = true
-      team_name = var.cloudflare_access_team_name
-      aud_tag   = [cloudflare_zero_trust_access_application.backup[0].aud]
-    }
-  } : null
+  ]
 
   # Cloudflare Access 保護対象アプリのトンネルルール（*.apps_domain より前に配置）。
   # bypass_paths は完全一致（^/path$）または明示的前方一致（/path/* -> ^/path/.*$）のみ Access 検証なしで
@@ -94,6 +86,15 @@ locals {
       ]
     )
   ])
+}
+
+# cloudflare_manage_tunnel = false のまま cloudflare_tunnel_id を指定し忘れると、
+# トンネルと DNS が無言で無効化されるため警告する。
+check "cloudflare_tunnel_config" {
+  assert {
+    condition     = !(local.cloudflare_enabled && var.cloudflare_zone_id != "" && !var.cloudflare_manage_tunnel && var.cloudflare_tunnel_id == "")
+    error_message = "cloudflare_manage_tunnel = false かつ cloudflare_tunnel_id が空のため、Cloudflare Tunnel のルーティングと DNS レコードは構成されません。既存トンネルを使う場合は cloudflare_tunnel_id を指定してください。"
+  }
 }
 
 # -----------------------------------------------------------------------------
@@ -126,7 +127,7 @@ data "cloudflare_zero_trust_tunnel_cloudflared_token" "main" {
 resource "google_secret_manager_secret_version" "cloudflared_tunnel_token" {
   count = local.manage_tunnel ? 1 : 0
 
-  secret      = google_secret_manager_secret.cloudflared_tunnel_token.id
+  secret      = google_secret_manager_secret.static["cloudflared-tunnel-token"].id
   secret_data = data.cloudflare_zero_trust_tunnel_cloudflared_token.main[0].token
 }
 
@@ -145,13 +146,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "main" {
       error_message = "platform_admin_emails または cloudflare_access_team_name が未設定です。Cloudflare Access 無しで管理画面（VelaUX / Headlamp / Backrest）のトンネル経路を構成することはできません。両方を設定してから apply してください。"
     }
     precondition {
-      condition = (
-        length(values(local.protected_app_targets)) == length(distinct([for t in values(local.protected_app_targets) : t.hostname])) &&
-        alltrue([
-          for t in values(local.protected_app_targets) :
-          !contains([var.velaux_hostname, var.dashboard_hostname, var.backup_hostname], t.hostname)
-        ])
-      )
+      condition     = local.protected_app_hostnames_valid
       error_message = "access_protected_apps の展開後ホスト名に重複、またはプラットフォーム予約ホスト名（velaux_hostname / dashboard_hostname / backup_hostname）との衝突があります。"
     }
   }
@@ -167,30 +162,12 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "main" {
         {
           hostname       = var.velaux_hostname
           path           = "^/api/v1/webhook/[A-Za-z0-9_-]+$"
-          service        = local.velaux_service
+          service        = local.platform_admin_uis["velaux"].service
           origin_request = local.velaux_webhook_origin_request
         }
       ] : [],
-      [
-        # 管理 UI（Cloudflare Access で保護される）
-        {
-          hostname       = var.velaux_hostname
-          service        = local.velaux_service
-          origin_request = local.velaux_origin_request
-        },
-        # Headlamp（Cloudflare Access で保護される）。ワイルドカードより前に置く
-        {
-          hostname       = var.dashboard_hostname
-          service        = local.headlamp_service
-          origin_request = local.dashboard_origin_request
-        },
-        # Backrest（Cloudflare Access で保護される）。ワイルドカードより前に置く
-        {
-          hostname       = var.backup_hostname
-          service        = local.backrest_service
-          origin_request = local.backup_origin_request
-        },
-      ],
+      # 管理 UI 3 種（VelaUX / Headlamp / Backrest。Cloudflare Access で保護される）
+      local.platform_ui_ingress_rules,
       # Cloudflare Access 保護対象アプリ（例: robopolice.wax100.io）。ワイルドカードより前に置く
       local.protected_app_ingress_rules,
       [
@@ -222,67 +199,44 @@ resource "cloudflare_dns_record" "apps_wildcard" {
   zone_id = var.cloudflare_zone_id
   name    = "*.${var.apps_domain}"
   type    = "CNAME"
-  content = "${local.cloudflare_tunnel_id}.cfargotunnel.com"
+  content = local.tunnel_cname_target
   proxied = true
   ttl     = 1 # proxied のときは 1 (automatic) を指定する
   comment = "Managed by Terraform: all apps route through the tunnel to ingress-nginx"
 }
 
-resource "cloudflare_dns_record" "velaux" {
-  count = local.cloudflare_tunnel_enabled ? 1 : 0
+# 管理 UI 3 種（VelaUX / Headlamp / Backrest）の DNS レコード。
+# Access を付けずに公開ホスト名だけ生やすのは事故なので、apply の時点で止める。
+resource "cloudflare_dns_record" "platform_ui" {
+  for_each = local.cloudflare_tunnel_enabled ? local.platform_admin_uis : {}
 
-  # VelaUX の UI は開発環境のワークロード作成・操作やクラスタ状態の閲覧ができる管理画面。
-  # Access を付けずに公開ホスト名だけ生やすのは事故なので、apply の時点で止める。
   lifecycle {
     precondition {
       condition     = local.cloudflare_access_enabled
-      error_message = "platform_admin_emails または cloudflare_access_team_name が未設定です。Cloudflare Access 無しで VelaUX UI を公開することはできません。両方を設定してから apply してください。"
+      error_message = "platform_admin_emails または cloudflare_access_team_name が未設定です。Cloudflare Access 無しで ${each.value.display_name} を公開することはできません。両方を設定してから apply してください。"
     }
   }
 
   zone_id = var.cloudflare_zone_id
-  name    = var.velaux_hostname
+  name    = each.value.hostname
   type    = "CNAME"
-  content = "${local.cloudflare_tunnel_id}.cfargotunnel.com"
+  content = local.tunnel_cname_target
   proxied = true
   ttl     = 1
-  comment = "Managed by Terraform: VelaUX control plane UI"
+  comment = each.value.dns_comment
 }
 
-resource "cloudflare_dns_record" "dashboard" {
-  count = local.cloudflare_tunnel_enabled ? 1 : 0
-
-  lifecycle {
-    precondition {
-      condition     = local.cloudflare_access_enabled
-      error_message = "platform_admin_emails または cloudflare_access_team_name が未設定です。Cloudflare Access 無しで Headlamp を公開することはできません。"
-    }
-  }
-
-  zone_id = var.cloudflare_zone_id
-  name    = var.dashboard_hostname
-  type    = "CNAME"
-  content = "${local.cloudflare_tunnel_id}.cfargotunnel.com"
-  proxied = true
-  ttl     = 1
-  comment = "Managed by Terraform: Headlamp dashboard"
+moved {
+  from = cloudflare_dns_record.velaux[0]
+  to   = cloudflare_dns_record.platform_ui["velaux"]
 }
 
-resource "cloudflare_dns_record" "backup" {
-  count = local.cloudflare_tunnel_enabled ? 1 : 0
+moved {
+  from = cloudflare_dns_record.dashboard[0]
+  to   = cloudflare_dns_record.platform_ui["dashboard"]
+}
 
-  lifecycle {
-    precondition {
-      condition     = local.cloudflare_access_enabled
-      error_message = "platform_admin_emails または cloudflare_access_team_name が未設定です。Cloudflare Access 無しで Backrest を公開することはできません。"
-    }
-  }
-
-  zone_id = var.cloudflare_zone_id
-  name    = var.backup_hostname
-  type    = "CNAME"
-  content = "${local.cloudflare_tunnel_id}.cfargotunnel.com"
-  proxied = true
-  ttl     = 1
-  comment = "Managed by Terraform: Backrest backup UI"
+moved {
+  from = cloudflare_dns_record.backup[0]
+  to   = cloudflare_dns_record.platform_ui["backup"]
 }

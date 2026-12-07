@@ -60,22 +60,28 @@ resource "google_artifact_registry_repository_iam_member" "cb_ar_writer" {
   member     = "serviceAccount:${google_service_account.cloudbuild_sa.email}"
 }
 
-resource "google_project_iam_member" "cb_log_writer" {
-  project = var.project_id
-  role    = "roles/logging.logWriter"
-  member  = "serviceAccount:${google_service_account.cloudbuild_sa.email}"
-}
-
 # トリガーの参照先は Cloud Build の第 2 世代リポジトリ
 # (projects/.../connections/<接続>/repositories/<リポジトリ>)。
 # そのトークンを読む権限 cloudbuild.repositories.accessReadToken は
 # roles/cloudbuild.readTokenAccessor に含まれる（IAM のロール一覧で確認）。
 # 以前付けていた roles/developerconnect.readTokenAccessor は Developer Connect の
 # gitRepositoryLinks 用で、この参照先には効かない。
-resource "google_project_iam_member" "cb_repo_token_reader" {
+resource "google_project_iam_member" "cb_base_roles" {
+  for_each = local.cloudbuild_base_roles
+
   project = var.project_id
-  role    = "roles/cloudbuild.readTokenAccessor"
+  role    = each.key
   member  = "serviceAccount:${google_service_account.cloudbuild_sa.email}"
+}
+
+moved {
+  from = google_project_iam_member.cb_log_writer
+  to   = google_project_iam_member.cb_base_roles["roles/logging.logWriter"]
+}
+
+moved {
+  from = google_project_iam_member.cb_repo_token_reader
+  to   = google_project_iam_member.cb_base_roles["roles/cloudbuild.readTokenAccessor"]
 }
 
 # NOTE: roles/cloudbuild.builds.builder は付けない。このロールは全リポジトリへの
@@ -130,7 +136,7 @@ resource "google_artifact_registry_repository_iam_member" "cs_ar_reader" {
 resource "google_service_account_iam_member" "cs_wi_root_reconciler_platform" {
   service_account_id = google_service_account.config_sync_sa.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "serviceAccount:${var.project_id}.svc.id.goog[config-management-system/root-reconciler-root-sync-platform]"
+  member             = "serviceAccount:${local.wi_pool}[config-management-system/root-reconciler-root-sync-platform]"
 }
 
 # Config Sync の otel-collector はメトリクス送信だけできればよい。
@@ -139,13 +145,12 @@ resource "google_service_account_iam_member" "cs_wi_root_reconciler_platform" {
 resource "google_project_iam_member" "cs_otel_metric_writer" {
   project = var.project_id
   role    = "roles/monitoring.metricWriter"
-  member = join("", [
-    "principal://iam.googleapis.com/projects/${data.google_project.project.number}",
-    "/locations/global/workloadIdentityPools/${var.project_id}.svc.id.goog",
-    "/subject/ns/config-management-monitoring/sa/otel-collector",
-  ])
+  member  = "${local.wi_principal_prefix}/ns/config-management-monitoring/sa/otel-collector"
 
-  depends_on = [google_project_service.enabled_apis]
+  depends_on = [
+    google_project_service.enabled_apis,
+    google_container_cluster.primary,
+  ]
 }
 
 # =============================================================================
@@ -187,8 +192,8 @@ resource "google_gke_hub_feature_membership" "configmanagement_membership" {
   feature    = google_gke_hub_feature.configmanagement.name
   membership = google_gke_hub_membership.membership.membership_id
 
-  # NOTE: リージョナルクラスタの場合、デフォルトの "global" が読み込まれて404エラーになるのを防ぐため、
-  # Membership本体のリージョン属性を明示的に指定して渡す。
+  # NOTE: リージョナル Membership（location = var.region）のため、デフォルトの "global" が
+  # 読み込まれて 404 エラーになるのを防ぐ目的で Membership 本体のリージョン属性を明示的に渡す。
   membership_location = google_gke_hub_membership.membership.location
 
   configmanagement {
@@ -202,8 +207,4 @@ resource "google_gke_hub_feature_membership" "configmanagement_membership" {
       source_format = "unstructured"
     }
   }
-
-  depends_on = [
-    google_gke_hub_feature.configmanagement
-  ]
 }

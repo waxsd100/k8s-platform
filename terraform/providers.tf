@@ -57,7 +57,7 @@ check "cloudflare_ids" {
 }
 
 # NOTE: provider "cloudflare" が参照する data source のため、管理リソース
-#       (google_secret_manager_secret.cloudflare_api_token) を参照せずリテラル名で指定し、
+#       (google_secret_manager_secret.static["cloudflare-api-token"]) を参照せずリテラル名で指定し、
 #       plan 時にプロバイダ設定が未確定になる依存連鎖を避ける。
 data "google_secret_manager_secret_version" "cloudflare_api_token" {
   count   = local.cloudflare_enabled ? 1 : 0
