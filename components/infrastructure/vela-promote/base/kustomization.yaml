@@ -11,10 +11,18 @@ resources:
   - networkpolicy.yaml
   - cronjob.yaml
 
+# スクリプトはファイルのまま置き、ConfigMap にして /scripts にフラットマウントする
 configMapGenerator:
   - name: vela-promote-scripts
     files:
-      - promote.rb
+      - scripts/run.sh
+      - scripts/github_pr.rb
+      - scripts/update_apps_kustomization.rb
+      - scripts/yaml_codec.rb
+      - scripts/secret_scanner.rb
+      - scripts/validator.rb
+      - scripts/sanitizer.rb
+      - scripts/promote.rb
 
 images:
   - name: ruby
