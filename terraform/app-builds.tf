@@ -7,7 +7,8 @@
 # セキュリティ分離:
 #   - プラットフォーム用 config-sync-repo（gitops.tf）とは別リポジトリ・別 SA にする。
 #   - app-builder-sa に付与するのは apps リポジトリ限定の artifactregistry.writer、
-#     logging.logWriter、cloudbuild.readTokenAccessor、Dev 自動デプロイ有効時の
+#     logging.logWriter、cloudbuild.readTokenAccessor、スクリプト配信用 GCS バケット
+#     （<project>-app-build-scripts）限定の storage.objectViewer、Dev 自動デプロイ有効時の
 #     Webhook 用 Secret（velaux-webhook-*）限定の secretmanager.secretAccessor、
 #     および本番イメージ自動更新有効時（prod_deploy_components 指定時）の
 #     vela-promote-github-token 限定の secretmanager.secretAccessor のみ
@@ -28,106 +29,24 @@ locals {
     if length(v.prod_deploy_components) > 0
   }
 
-  # Cloud Build の notify-velaux ステップで実行する Python スクリプト。
-  # NOTE: Cloud Build のインライン step.args は `$VAR` を置換対象とみなすため、
-  #       このスクリプト内には `$` を一切含めないこと（環境変数は os.environ で参照する）。
-  velaux_webhook_notify_script = <<-PY
-    import json
-    import os
-    import re
-    import subprocess
-    import sys
-    import urllib.error
-    import urllib.request
+  # Cloud Build 後処理スクリプト（notify-velaux / sync-prod-image）を使うアプリが 1 件でもあるか
+  app_build_scripts_enabled = local.velaux_webhook_access_enabled || length(local.prod_deploy_apps) > 0
 
-    secret_name = os.environ["VELAUX_WEBHOOK_SECRET"]
-    project_id = os.environ["PROJECT_ID"]
-    hostname = os.environ["VELAUX_HOSTNAME"]
-    image_ref = os.environ["IMAGE_REF"]
-    components = [c.strip() for c in os.environ["AUTO_DEPLOY_COMPONENTS"].split(",") if c.strip()]
+  # OS による改行コード差を吸収して GCS オブジェクトと SHA-256 を決定的に一致させる
+  notify_velaux_content   = replace(file("${path.module}/scripts/notify_velaux.py"), "\r\n", "\n")
+  sync_prod_image_content = replace(file("${path.module}/scripts/sync_prod_image.py"), "\r\n", "\n")
+  notify_velaux_sha256    = sha256(local.notify_velaux_content)
+  sync_prod_image_sha256  = sha256(local.sync_prod_image_content)
 
-    res = subprocess.run(
-        ["gcloud", "secrets", "versions", "access", "latest", "--secret", secret_name, "--project", project_id],
-        capture_output=True,
-        text=True,
-    )
-    if res.returncode != 0:
-        err = (res.stderr or "").strip()
-        if any(k in err for k in ("NOT_FOUND", "not found", "no versions", "DESTROYED", "DISABLED")):
-            print(f"INFO: Secret '{secret_name}' has no enabled version yet; skipping VelaUX auto-deploy.")
-            sys.exit(0)
-        print(f"ERROR: Failed to read secret '{secret_name}': {err}", file=sys.stderr)
-        sys.exit(1)
+  # gcr.io/google.com/cloudsdktool/cloud-sdk:slim はシステム python3 を削除しており、
+  # 同梱 Python が /usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3 に配置される
+  # （公式 debian_slim/Dockerfile でもこのパスと `! command -v python3` を明示検証している）。
+  cloud_sdk_python = "/usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3"
 
-    raw_token = res.stdout.strip()
-    prefix = f"https://{hostname}/api/v1/webhook/"
-    if raw_token.startswith(prefix):
-        token = raw_token[len(prefix):]
-    else:
-        token = raw_token
-
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", token):
-        print(
-            f"ERROR: Secret '{secret_name}' does not contain a valid VelaUX webhook token (or https://{hostname}/api/v1/webhook/<token>).",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-    payload = {
-        "action": "execute",
-        "upgrade": {comp: {"image": image_ref} for comp in components},
-        "codeInfo": {
-            "commit": os.environ.get("COMMIT_SHA", ""),
-            "branch": os.environ.get("BRANCH_NAME", ""),
-            "user": "cloud-build",
-        },
-    }
-
-    req = urllib.request.Request(
-        url=f"{prefix}{token}",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "CF-Access-Client-Id": os.environ["CF_ACCESS_CLIENT_ID"].strip(),
-            "CF-Access-Client-Secret": os.environ["CF_ACCESS_CLIENT_SECRET"].strip(),
-            "User-Agent": "cloud-build-velaux-webhook/1.0",
-        },
-        method="POST",
-    )
-
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
-            print(f"VelaUX webhook accepted (HTTP {resp.status}) for components {components} -> {image_ref}")
-            try:
-                data = json.loads(body)
-                rev = (data.get("applicationRevision") or {}).get("version") or data.get("version")
-                wf = (data.get("workflowRecord") or {}).get("name")
-                if rev or wf:
-                    print(f"Triggered revision={rev} workflowRecord={wf}")
-            except Exception:
-                pass
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")[:500]
-        print(f"ERROR: VelaUX webhook returned HTTP {e.code}: {body}", file=sys.stderr)
-        sys.exit(1)
-    except urllib.error.URLError as e:
-        print(f"ERROR: Failed to reach VelaUX webhook host {hostname}: {e.reason}", file=sys.stderr)
-        sys.exit(1)
-  PY
-
-  # Cloud Build の sync-prod-image ステップへ渡す引数。
-  # Cloud Build API は step.args の 1 要素あたり 10,000 バイト上限があり、さらにインライン args は
-  # `$VAR` を置換対象とみなすため、本体は terraform/scripts/sync_prod_image.py に分離し、
-  # 改行コード正規化＋base64gzip を 4,000 文字ごとに分割して渡す（$ を含まず、上限にも十分な余裕を保つ）。
-  prod_image_sync_b64 = base64gzip(replace(file("${path.module}/scripts/sync_prod_image.py"), "\r\n", "\n"))
-  prod_image_sync_args = concat(
-    [
-      "-c",
-      "import base64,gzip,sys;exec(gzip.decompress(base64.b64decode(''.join(sys.argv[1:]))).decode('utf-8'),{'__name__':'__main__'})",
-    ],
-    [for i in range(0, length(local.prod_image_sync_b64), 4000) : substr(local.prod_image_sync_b64, i, 4000)],
-  )
+  # 専用 GCS バケットから対象 Python スクリプトを取得し、SHA-256 検証のうえ実行する共通 1 行ランナー。
+  # NOTE: Cloud Build インライン args の `$VAR` 置換と 10,000 バイト上限を避けるため、
+  #       スクリプト本体は terraform/scripts/*.py -> 専用 GCS バケットで配信し、ここには `$` を含めない。
+  gcs_python_runner = "import hashlib,os,pathlib,subprocess;p=pathlib.Path('/tmp/step.py');subprocess.run(['gcloud','storage','cp',os.environ['SCRIPT_URI'],str(p)],check=True);b=p.read_bytes();hashlib.sha256(b).hexdigest()==os.environ['SCRIPT_SHA256'] or exit('ERROR: SCRIPT_SHA256 mismatch');exec(compile(b.decode('utf-8'),str(p),'exec'),{'__name__':'__main__'})"
 }
 
 resource "google_artifact_registry_repository" "apps" {
@@ -310,6 +229,66 @@ resource "google_secret_manager_secret_iam_member" "app_builder_prod_deploy_gith
 }
 
 # =============================================================================
+# Cloud Build 後処理スクリプト専用 GCS バケット（<project>-app-build-scripts）
+#
+# - storage.tf の restic バケットや state-bucket.tf の tfstate バケットとは完全に分離し、
+#   app-builder-sa へはこのバケット限定の roles/storage.objectViewer（読取専用）のみを付与する。
+# - オブジェクト名に SHA-256 先頭 12 桁を含め create_before_destroy = true とすることで、
+#   terraform apply 中に実行中のビルドと SHA-256 検証が競合するのを防ぐ。
+# =============================================================================
+resource "google_storage_bucket" "app_build_scripts" {
+  count = local.app_build_scripts_enabled ? 1 : 0
+
+  name     = "${var.project_id}-app-build-scripts"
+  location = var.region
+
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = true
+
+  # スクリプト本体は Git 管理の再現可能ファイルのためソフト削除は不要
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
+
+  depends_on = [google_project_service.enabled_apis]
+}
+
+resource "google_storage_bucket_iam_member" "app_builder_scripts_viewer" {
+  count = local.app_build_scripts_enabled ? 1 : 0
+
+  bucket = google_storage_bucket.app_build_scripts[0].name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.app_builder_sa.email}"
+}
+
+resource "google_storage_bucket_object" "notify_velaux_script" {
+  count = local.velaux_webhook_access_enabled ? 1 : 0
+
+  name         = "scripts/notify_velaux-${substr(local.notify_velaux_sha256, 0, 12)}.py"
+  bucket       = google_storage_bucket.app_build_scripts[0].name
+  content      = local.notify_velaux_content
+  content_type = "text/x-python; charset=utf-8"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "google_storage_bucket_object" "sync_prod_image_script" {
+  count = length(local.prod_deploy_apps) > 0 ? 1 : 0
+
+  name         = "scripts/sync_prod_image-${substr(local.sync_prod_image_sha256, 0, 12)}.py"
+  bucket       = google_storage_bucket.app_build_scripts[0].name
+  content      = local.sync_prod_image_content
+  content_type = "text/x-python; charset=utf-8"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# =============================================================================
 # アプリ用 Cloud Build 第 2 世代リポジトリリンクとトリガー
 #
 # 前提: 既存の Cloud Build 第 2 世代 GitHub 接続（var.github_account_name）に紐付く
@@ -407,13 +386,15 @@ resource "google_cloudbuild_trigger" "app_build" {
         content {
           id         = "notify-velaux"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
-          entrypoint = "python3"
+          entrypoint = local.cloud_sdk_python
           wait_for   = ["push-sha", "push-latest"]
           secret_env = [
             "CF_ACCESS_CLIENT_ID",
             "CF_ACCESS_CLIENT_SECRET",
           ]
           env = [
+            "SCRIPT_URI=gs://${google_storage_bucket.app_build_scripts[0].name}/${google_storage_bucket_object.notify_velaux_script[0].name}",
+            "SCRIPT_SHA256=${local.notify_velaux_sha256}",
             "VELAUX_HOSTNAME=${var.velaux_hostname}",
             "VELAUX_WEBHOOK_SECRET=velaux-webhook-${each.key}",
             "AUTO_DEPLOY_COMPONENTS=${join(",", each.value.auto_deploy_components)}",
@@ -422,7 +403,7 @@ resource "google_cloudbuild_trigger" "app_build" {
             "BRANCH_NAME=$BRANCH_NAME",
             "PROJECT_ID=$PROJECT_ID",
           ]
-          args = ["-c", local.velaux_webhook_notify_script]
+          args = ["-c", local.gcs_python_runner]
         }
       }
 
@@ -433,9 +414,11 @@ resource "google_cloudbuild_trigger" "app_build" {
         content {
           id         = "sync-prod-image"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
-          entrypoint = "python3"
+          entrypoint = local.cloud_sdk_python
           wait_for   = ["push-sha", "push-latest"]
           env = [
+            "SCRIPT_URI=gs://${google_storage_bucket.app_build_scripts[0].name}/${google_storage_bucket_object.sync_prod_image_script[0].name}",
+            "SCRIPT_SHA256=${local.sync_prod_image_sha256}",
             "GITHUB_TOKEN_SECRET=${google_secret_manager_secret.vela_promote_github_token.secret_id}",
             "PROJECT_ID=$PROJECT_ID",
             "PLATFORM_REPO=${var.github_platform_repo}",
@@ -448,7 +431,7 @@ resource "google_cloudbuild_trigger" "app_build" {
             "BUILD_ID=$BUILD_ID",
             "BUILD_REGION=${var.region}",
           ]
-          args = local.prod_image_sync_args
+          args = ["-c", local.gcs_python_runner]
         }
       }
 
@@ -480,13 +463,8 @@ resource "google_cloudbuild_trigger" "app_build" {
 
   lifecycle {
     precondition {
-      condition     = length(local.velaux_webhook_notify_script) <= 9500 && !strcontains(local.velaux_webhook_notify_script, "$")
-      error_message = "notify-velaux ステップの args が Cloud Build 上限（10,000 バイト）に近いか、置換対象になる '$' を含んでいます。"
-    }
-
-    precondition {
-      condition     = alltrue([for a in local.prod_image_sync_args : length(a) <= 9500 && !strcontains(a, "$")])
-      error_message = "sync-prod-image ステップの args が Cloud Build 上限（10,000 バイト）に近いか、置換対象になる '$' を含んでいます。"
+      condition     = length(local.gcs_python_runner) <= 9500 && !strcontains(local.gcs_python_runner, "$")
+      error_message = "Cloud Build の GCS ランナー args が上限（10,000 バイト）を超えているか、置換対象になる '$' を含んでいます。"
     }
   }
 
@@ -501,5 +479,8 @@ resource "google_cloudbuild_trigger" "app_build" {
     google_secret_manager_secret_iam_member.app_builder_cf_client_secret,
     google_secret_manager_secret_iam_member.app_builder_velaux_webhook,
     google_secret_manager_secret_iam_member.app_builder_prod_deploy_github_token,
+    google_storage_bucket_iam_member.app_builder_scripts_viewer,
+    google_storage_bucket_object.notify_velaux_script,
+    google_storage_bucket_object.sync_prod_image_script,
   ]
 }
