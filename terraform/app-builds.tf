@@ -9,7 +9,7 @@
 #   - app-builder-sa に付与するのは apps リポジトリ限定の artifactregistry.writer、
 #     logging.logWriter、cloudbuild.readTokenAccessor、Dev 自動デプロイ有効時の
 #     Webhook 用 Secret（velaux-webhook-*）限定の secretmanager.secretAccessor、
-#     および本番イメージ更新 PR 有効時（prod_pr_components 指定時）の
+#     および本番イメージ自動更新有効時（prod_deploy_components 指定時）の
 #     vela-promote-github-token 限定の secretmanager.secretAccessor のみ
 #     （roles/cloudbuild.builds.builder は付けない）。
 #   - GKE ノード SA（gke-node）は iam.tf で roles/artifactregistry.reader を持つため、
@@ -22,10 +22,10 @@
 locals {
   apps_registry_prefix = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.apps.repository_id}"
 
-  # 本番イメージ更新 PR（Cloud Build -> GitHub k8s-platform）を有効にするアプリの一覧
-  prod_pr_apps = {
+  # 本番イメージ自動更新（Cloud Build -> GitHub k8s-platform）を有効にするアプリの一覧
+  prod_deploy_apps = {
     for k, v in var.app_build_triggers : k => v
-    if length(v.prod_pr_components) > 0
+    if length(v.prod_deploy_components) > 0
   }
 
   # Cloud Build の notify-velaux ステップで実行する Python スクリプト。
@@ -116,19 +116,21 @@ locals {
         sys.exit(1)
   PY
 
-  # Cloud Build の open-prod-pr ステップで実行する Python スクリプト。
+  # Cloud Build の sync-prod-image ステップで実行する Python スクリプト。
   # Dev 環境が停止・削除されていても、components/apps/<app>/base/application.yaml と
-  # base / overlays/production の _result.json を直接 :sha-<commit> へ更新する
-  # 本番用 PR（単一ローリングブランチ chore/bump-<app>-image）を作成・更新する。
+  # base / overlays/production の _result.json を :sha-<commit> へ更新する。
+  # - PROD_DEPLOY_MODE="pr"（既定）: 単一ローリングブランチ chore/bump-<app>-image で PR を作成・更新
+  # - PROD_DEPLOY_MODE="direct": PR を作らず main へ fast-forward コミット（force=False・競合リトライ付き）
   # NOTE: Cloud Build のインライン step.args は `$VAR` を置換対象とみなすため、
   #       このスクリプト内には `$` を一切含めないこと（環境変数は os.environ で参照する）。
-  prod_image_pr_script = <<-PY
+  prod_image_sync_script = <<-PY
     import base64
     import json
     import os
     import re
     import subprocess
     import sys
+    import time
     import urllib.error
     import urllib.parse
     import urllib.request
@@ -142,10 +144,14 @@ locals {
     image_ref = os.environ["IMAGE_REF"].strip()
     build_id = os.environ.get("BUILD_ID", "").strip()
     build_region = os.environ.get("BUILD_REGION", "").strip()
-    target_components = [c.strip() for c in os.environ["PROD_PR_COMPONENTS"].split(",") if c.strip()]
+    deploy_mode = os.environ.get("PROD_DEPLOY_MODE", "pr").strip()
+    target_components = [c.strip() for c in os.environ["PROD_DEPLOY_COMPONENTS"].split(",") if c.strip()]
 
+    if deploy_mode not in ("pr", "direct"):
+        print(f"ERROR: Invalid PROD_DEPLOY_MODE: {deploy_mode!r}", file=sys.stderr)
+        sys.exit(1)
     if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
-        print(f"INFO: COMMIT_SHA ({commit_sha!r}) is not a 40-char hex SHA; skipping production PR creation.")
+        print(f"INFO: COMMIT_SHA ({commit_sha!r}) is not a 40-char hex SHA; skipping production manifest update.")
         sys.exit(0)
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?", app_name):
         print(f"ERROR: Invalid APP_NAME: {app_name!r}", file=sys.stderr)
@@ -157,7 +163,7 @@ locals {
         print(f"ERROR: Invalid IMAGE_REF: {image_ref!r}", file=sys.stderr)
         sys.exit(1)
     if not target_components:
-        print("INFO: PROD_PR_COMPONENTS is empty; skipping production PR creation.")
+        print("INFO: PROD_DEPLOY_COMPONENTS is empty; skipping production manifest update.")
         sys.exit(0)
 
     res = subprocess.run(
@@ -168,7 +174,7 @@ locals {
     if res.returncode != 0:
         err = (res.stderr or "").strip()
         if any(k in err for k in ("NOT_FOUND", "not found", "no versions", "DESTROYED", "DISABLED")):
-            print(f"INFO: Secret '{secret_name}' has no enabled version yet; skipping production PR creation.")
+            print(f"INFO: Secret '{secret_name}' has no enabled version yet; skipping production manifest update.")
             sys.exit(0)
         print(f"ERROR: Failed to read secret '{secret_name}': {err}", file=sys.stderr)
         sys.exit(1)
@@ -512,113 +518,147 @@ locals {
         return json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-    _, main_ref = gh_api("GET", "/git/ref/heads/main")
-    main_sha = main_ref["object"]["sha"]
-    _, main_commit = gh_api("GET", f"/git/commits/{main_sha}")
-    base_tree_sha = main_commit["tree"]["sha"]
-
-    app_yaml = get_repo_file(app_yaml_path, main_sha)
-    if app_yaml is None:
-        print(f"INFO: {app_yaml_path} not found on main (app not promoted to production yet); skipping PR.")
-        sys.exit(0)
-
-    new_app_yaml, app_meta_name, changes = update_application_yaml(app_yaml, target_components, image_ref)
-    if not changes:
-        print(f"INFO: All target components {target_components} already use {image_ref}; no PR needed.")
-        sys.exit(0)
-
-    updated_files = {app_yaml_path: new_app_yaml}
-    for rpath in result_json_paths:
-        raw_json = get_repo_file(rpath, main_sha)
-        if raw_json is None:
-            continue
-        new_json = update_result_json(raw_json, app_meta_name, changes)
-        if new_json is not None and new_json != raw_json:
-            updated_files[rpath] = new_json
-
     pr_title = f"chore({app_name}): イメージを sha-{short_sha} へ更新"
+    max_attempts = 3 if deploy_mode == "direct" else 1
 
-    head_query = urllib.parse.quote(f"{platform_owner}:{pr_branch}", safe="")
-    _, open_prs = gh_api("GET", f"/pulls?state=open&head={head_query}&base=main")
-    existing_pr = open_prs[0] if isinstance(open_prs, list) and open_prs else None
-    if existing_pr and existing_pr.get("title") == pr_title:
-        pr_head_sha = (existing_pr.get("head") or {}).get("sha", "")
-        if pr_head_sha and all(get_repo_file(p, pr_head_sha) == content for p, content in updated_files.items()):
-            print(f"INFO: Open PR #{existing_pr['number']} already up to date with {image_ref}; skipping.")
+    for attempt in range(1, max_attempts + 1):
+        _, main_ref = gh_api("GET", "/git/ref/heads/main")
+        main_sha = main_ref["object"]["sha"]
+        _, main_commit = gh_api("GET", f"/git/commits/{main_sha}")
+        base_tree_sha = main_commit["tree"]["sha"]
+
+        app_yaml = get_repo_file(app_yaml_path, main_sha)
+        if app_yaml is None:
+            print(f"INFO: {app_yaml_path} not found on main (app not promoted to production yet); skipping.")
             sys.exit(0)
 
-    tree_entries = []
-    for rel_path, content in updated_files.items():
-        _, blob = gh_api("POST", "/git/blobs", {"content": content, "encoding": "utf-8"})
-        tree_entries.append({"path": rel_path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+        new_app_yaml, app_meta_name, changes = update_application_yaml(app_yaml, target_components, image_ref)
+        if not changes:
+            print(f"INFO: All target components {target_components} already use {image_ref}; no update needed.")
+            sys.exit(0)
 
-    _, new_tree = gh_api("POST", "/git/trees", {"base_tree": base_tree_sha, "tree": tree_entries})
+        updated_files = {app_yaml_path: new_app_yaml}
+        for rpath in result_json_paths:
+            raw_json = get_repo_file(rpath, main_sha)
+            if raw_json is None:
+                continue
+            new_json = update_result_json(raw_json, app_meta_name, changes)
+            if new_json is not None and new_json != raw_json:
+                updated_files[rpath] = new_json
 
-    commit_lines = [
-        pr_title,
-        "",
-        f"App: {app_name}",
-        f"Commit: {commit_sha}",
-        f"Components: {', '.join(changes.keys())}",
-    ]
-    _, new_commit = gh_api(
-        "POST",
-        "/git/commits",
-        {"message": "\n".join(commit_lines), "tree": new_tree["sha"], "parents": [main_sha]},
-    )
-    new_commit_sha = new_commit["sha"]
+        existing_pr = None
+        if deploy_mode == "pr":
+            head_query = urllib.parse.quote(f"{platform_owner}:{pr_branch}", safe="")
+            _, open_prs = gh_api("GET", f"/pulls?state=open&head={head_query}&base=main")
+            existing_pr = open_prs[0] if isinstance(open_prs, list) and open_prs else None
+            if existing_pr and existing_pr.get("title") == pr_title:
+                pr_head_sha = (existing_pr.get("head") or {}).get("sha", "")
+                if pr_head_sha and all(get_repo_file(p, pr_head_sha) == content for p, content in updated_files.items()):
+                    print(f"INFO: Open PR #{existing_pr['number']} already up to date with {image_ref}; skipping.")
+                    sys.exit(0)
 
-    ref_status, _ = gh_api("GET", f"/git/ref/heads/{pr_branch}", allow_status=(404,))
-    if ref_status == 200:
-        gh_api("PATCH", f"/git/refs/heads/{pr_branch}", {"sha": new_commit_sha, "force": True})
-        created_branch = False
-    else:
-        gh_api("POST", "/git/refs", {"ref": f"refs/heads/{pr_branch}", "sha": new_commit_sha})
-        created_branch = True
+        tree_entries = []
+        for rel_path, content in updated_files.items():
+            _, blob = gh_api("POST", "/git/blobs", {"content": content, "encoding": "utf-8"})
+            tree_entries.append({"path": rel_path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
 
-    rows = "\n".join(f"| `{c}` | `{old}` | `{new}` |" for c, (old, new) in changes.items())
-    build_meta = [f"- **対象アプリ**: `{app_name}` (`prod-{app_name}`)", f"- **コミット SHA**: `{commit_sha}`"]
-    if branch_built:
-        build_meta.append(f"- **ビルド元ブランチ**: `{branch_built}`")
-    if build_id and build_region:
-        build_url = f"https://console.cloud.google.com/cloud-build/builds;region={build_region}/{build_id}?project={project_id}"
-        build_meta.append(f"- **Cloud Build ログ**: [ビルド詳細を開く]({build_url})")
+        _, new_tree = gh_api("POST", "/git/trees", {"base_tree": base_tree_sha, "tree": tree_entries})
 
-    pr_body = "\n".join(
-        [
-            "Cloud Build のアプリビルド完了に伴い、本番コンテナイメージを更新する自動 PR です（Dev 環境の起動有無に関わらず自動作成されます）。",
+        commit_lines = [
+            pr_title,
             "",
-            *build_meta,
-            "",
-            "## 更新対象コンポーネント",
-            "",
-            "| コンポーネント | 更新前 | 更新後 |",
-            "| :------------- | :----- | :----- |",
-            rows,
-            "",
-            "## マージ後の反映",
-            "",
-            f"- この PR を `main` へマージすると `manifest-sync` Cloud Build → Config Sync 経由で `prod-{app_name}` へ自動反映されます。",
-            "- マージ前に追加コミットが push された場合は、この PR ブランチが最新コミットへ自動更新されます。",
+            f"App: {app_name}",
+            f"Commit: {commit_sha}",
+            f"Components: {', '.join(changes.keys())}",
         ]
-    )
-
-    if existing_pr:
-        _, pr = gh_api("PATCH", f"/pulls/{existing_pr['number']}", {"title": pr_title, "body": pr_body})
-        print(f"Updated PR #{pr['number']}: {pr.get('html_url', '')}")
-    else:
-        pr_status, pr = gh_api(
+        if build_id and build_region:
+            commit_lines.append(
+                f"Build: https://console.cloud.google.com/cloud-build/builds;region={build_region}/{build_id}?project={project_id}"
+            )
+        _, new_commit = gh_api(
             "POST",
-            "/pulls",
-            {"title": pr_title, "head": pr_branch, "base": "main", "body": pr_body},
-            allow_status=(400, 403, 404, 422),
+            "/git/commits",
+            {"message": "\n".join(commit_lines), "tree": new_tree["sha"], "parents": [main_sha]},
         )
-        if pr_status not in (200, 201):
-            if created_branch:
-                gh_api("DELETE", f"/git/refs/heads/{pr_branch}", allow_status=(404, 422))
-            print(f"ERROR: Failed to create Pull Request (HTTP {pr_status}): {pr}", file=sys.stderr)
+        new_commit_sha = new_commit["sha"]
+
+        if deploy_mode == "direct":
+            patch_status, patch_resp = gh_api(
+                "PATCH",
+                "/git/refs/heads/main",
+                {"sha": new_commit_sha, "force": False},
+                allow_status=(409, 422),
+            )
+            if patch_status == 200:
+                print(
+                    f"Committed directly to main ({new_commit_sha[:7]}) for {app_name} ({list(changes.keys())} -> {image_ref})"
+                )
+                sys.exit(0)
+            resp_lower = str(patch_resp).lower()
+            is_retryable = patch_status == 409 or (
+                patch_status == 422 and "protected" not in resp_lower and "pull request" not in resp_lower
+            )
+            if is_retryable and attempt < max_attempts:
+                print(f"INFO: main advanced concurrently (HTTP {patch_status}); retrying ({attempt}/{max_attempts})...")
+                time.sleep(attempt)
+                continue
+            print(
+                f"ERROR: Failed to fast-forward main (HTTP {patch_status}, attempt {attempt}/{max_attempts}): {patch_resp}",
+                file=sys.stderr,
+            )
             sys.exit(1)
-        print(f"Created PR #{pr['number']}: {pr.get('html_url', '')}")
+
+        ref_status, _ = gh_api("GET", f"/git/ref/heads/{pr_branch}", allow_status=(404,))
+        if ref_status == 200:
+            gh_api("PATCH", f"/git/refs/heads/{pr_branch}", {"sha": new_commit_sha, "force": True})
+            created_branch = False
+        else:
+            gh_api("POST", "/git/refs", {"ref": f"refs/heads/{pr_branch}", "sha": new_commit_sha})
+            created_branch = True
+
+        rows = "\n".join(f"| `{c}` | `{old}` | `{new}` |" for c, (old, new) in changes.items())
+        build_meta = [f"- **対象アプリ**: `{app_name}` (`prod-{app_name}`)", f"- **コミット SHA**: `{commit_sha}`"]
+        if branch_built:
+            build_meta.append(f"- **ビルド元ブランチ**: `{branch_built}`")
+        if build_id and build_region:
+            build_url = f"https://console.cloud.google.com/cloud-build/builds;region={build_region}/{build_id}?project={project_id}"
+            build_meta.append(f"- **Cloud Build ログ**: [ビルド詳細を開く]({build_url})")
+
+        pr_body = "\n".join(
+            [
+                "Cloud Build のアプリビルド完了に伴い、本番コンテナイメージを更新する自動 PR です（Dev 環境の起動有無に関わらず自動作成されます）。",
+                "",
+                *build_meta,
+                "",
+                "## 更新対象コンポーネント",
+                "",
+                "| コンポーネント | 更新前 | 更新後 |",
+                "| :------------- | :----- | :----- |",
+                rows,
+                "",
+                "## マージ後の反映",
+                "",
+                f"- この PR を `main` へマージすると `manifest-sync` Cloud Build → Config Sync 経由で `prod-{app_name}` へ自動反映されます。",
+                "- マージ前に追加コミットが push された場合は、この PR ブランチが最新コミットへ自動更新されます。",
+            ]
+        )
+
+        if existing_pr:
+            _, pr = gh_api("PATCH", f"/pulls/{existing_pr['number']}", {"title": pr_title, "body": pr_body})
+            print(f"Updated PR #{pr['number']}: {pr.get('html_url', '')}")
+        else:
+            pr_status, pr = gh_api(
+                "POST",
+                "/pulls",
+                {"title": pr_title, "head": pr_branch, "base": "main", "body": pr_body},
+                allow_status=(400, 403, 404, 422),
+            )
+            if pr_status not in (200, 201):
+                if created_branch:
+                    gh_api("DELETE", f"/git/refs/heads/{pr_branch}", allow_status=(404, 422))
+                print(f"ERROR: Failed to create Pull Request (HTTP {pr_status}): {pr}", file=sys.stderr)
+                sys.exit(1)
+            print(f"Created PR #{pr['number']}: {pr.get('html_url', '')}")
   PY
 }
 
@@ -789,11 +829,11 @@ resource "google_secret_manager_secret_iam_member" "app_builder_velaux_webhook" 
   member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
 }
 
-# 本番イメージ更新 PR 有効アプリ（prod_pr_components 指定時）向けに、
+# 本番イメージ自動更新有効アプリ（prod_deploy_components 指定時）向けに、
 # 既存の vela-promote-github-token（k8s-platform の Contents / Pull requests: RW）の
 # 読み取り権限だけを app-builder-sa へ単一 Secret 単位で付与する。
-resource "google_secret_manager_secret_iam_member" "app_builder_prod_pr_github_token" {
-  count = length(local.prod_pr_apps) > 0 ? 1 : 0
+resource "google_secret_manager_secret_iam_member" "app_builder_prod_deploy_github_token" {
+  count = length(local.prod_deploy_apps) > 0 ? 1 : 0
 
   project   = var.project_id
   secret_id = google_secret_manager_secret.vela_promote_github_token.secret_id
@@ -873,10 +913,10 @@ resource "google_cloudbuild_trigger" "app_build" {
         ]
       }
 
-      # Webhook 通知や本番イメージ更新 PR 作成より先に Artifact Registry へ push 完了させておく
-      # （build.images の自動 push は全 step 終了後に走るため、通知・PR 作成後にイメージ未存在になるのを防ぐ）
+      # Webhook 通知や本番マニフェスト更新より先に Artifact Registry へ push 完了させておく
+      # （build.images の自動 push は全 step 終了後に走るため、反映開始時にイメージ未存在になるのを防ぐ）
       dynamic "step" {
-        for_each = (local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0) || length(each.value.prod_pr_components) > 0 ? [1] : []
+        for_each = (local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0) || length(each.value.prod_deploy_components) > 0 ? [1] : []
         content {
           id   = "push-sha"
           name = "gcr.io/cloud-builders/docker"
@@ -885,7 +925,7 @@ resource "google_cloudbuild_trigger" "app_build" {
       }
 
       dynamic "step" {
-        for_each = (local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0) || length(each.value.prod_pr_components) > 0 ? [1] : []
+        for_each = (local.velaux_webhook_access_enabled && length(each.value.auto_deploy_components) > 0) || length(each.value.prod_deploy_components) > 0 ? [1] : []
         content {
           id   = "push-latest"
           name = "gcr.io/cloud-builders/docker"
@@ -919,11 +959,11 @@ resource "google_cloudbuild_trigger" "app_build" {
       }
 
       # Dev 環境の起動有無に関わらず、k8s-platform 側（components/apps/<app>/base/application.yaml と _result.json）の
-      # イメージを :sha-$COMMIT_SHA へ更新する本番用 PR（chore/bump-<app>-image）を自動作成・更新する
+      # イメージを :sha-$COMMIT_SHA へ更新する（prod_deploy_mode="pr" で PR 作成・更新、"direct" で main へ直接コミット）
       dynamic "step" {
-        for_each = length(each.value.prod_pr_components) > 0 ? [1] : []
+        for_each = length(each.value.prod_deploy_components) > 0 ? [1] : []
         content {
-          id         = "open-prod-pr"
+          id         = "sync-prod-image"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
           entrypoint = "python3"
           wait_for   = ["push-sha", "push-latest"]
@@ -935,11 +975,12 @@ resource "google_cloudbuild_trigger" "app_build" {
             "BRANCH_NAME=$BRANCH_NAME",
             "COMMIT_SHA=$COMMIT_SHA",
             "IMAGE_REF=${local.apps_registry_prefix}/${each.key}:sha-$COMMIT_SHA",
-            "PROD_PR_COMPONENTS=${join(",", each.value.prod_pr_components)}",
+            "PROD_DEPLOY_COMPONENTS=${join(",", each.value.prod_deploy_components)}",
+            "PROD_DEPLOY_MODE=${each.value.prod_deploy_mode}",
             "BUILD_ID=$BUILD_ID",
             "BUILD_REGION=${var.region}",
           ]
-          args = ["-c", local.prod_image_pr_script]
+          args = ["-c", local.prod_image_sync_script]
         }
       }
 
@@ -979,6 +1020,6 @@ resource "google_cloudbuild_trigger" "app_build" {
     google_secret_manager_secret_iam_member.app_builder_cf_client_id,
     google_secret_manager_secret_iam_member.app_builder_cf_client_secret,
     google_secret_manager_secret_iam_member.app_builder_velaux_webhook,
-    google_secret_manager_secret_iam_member.app_builder_prod_pr_github_token,
+    google_secret_manager_secret_iam_member.app_builder_prod_deploy_github_token,
   ]
 }

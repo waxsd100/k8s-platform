@@ -2,14 +2,14 @@
 
 本プラットフォームは **本番を GitOps、開発を KubeVela / VelaUX** で分担します。どの経路を通るかは「何を、どの環境に変更するか」で決まります。
 
-| 変更対象                                                                | 経路                                                                           | 所要時間の目安         |
-| :---------------------------------------------------------------------- | :----------------------------------------------------------------------------- | :--------------------- |
-| プラットフォーム基盤（アドオン / ミドルウェア / KubeVela・VelaUX 自身） | Git → Cloud Build → Artifact Registry (OCI) → Config Sync                      | 数分                   |
-| **本番アプリ**                                                          | `components/apps/` への PR → Cloud Build → Config Sync                         | 数分                   |
-| **本番アプリのイメージ更新（`prod_pr_components` 設定時）**             | アプリリポ push → Cloud Build → 本番更新 PR 自動作成・更新 → レビュー → マージ | 数分 + レビュー        |
-| dev / プレビューのアプリ                                                | コンテナイメージ → VelaUX UI（`Application` 作成・デプロイ）                   | 数分                   |
-| dev → 本番の初回昇格                                                    | Namespace にラベル → 昇格 PR → レビュー → マージ                               | 最大 1 時間 + レビュー |
-| 昇格済みアプリの追従                                                    | dev を更新するだけ → 自動で追従 PR → レビュー → マージ                         | 最大 1 時間 + レビュー |
+| 変更対象                                                                | 経路                                                                                                     | 所要時間の目安              |
+| :---------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- | :-------------------------- |
+| プラットフォーム基盤（アドオン / ミドルウェア / KubeVela・VelaUX 自身） | Git → Cloud Build → Artifact Registry (OCI) → Config Sync                                                | 数分                        |
+| **本番アプリ**                                                          | `components/apps/` への PR → Cloud Build → Config Sync                                                   | 数分                        |
+| **本番アプリのイメージ更新（`prod_deploy_components` 設定時）**         | アプリリポ push → Cloud Build → `k8s-platform` へ自動 PR（`"pr"`）または `main` へ直接反映（`"direct"`） | 数分（`"pr"` は +レビュー） |
+| dev / プレビューのアプリ                                                | コンテナイメージ → VelaUX UI（`Application` 作成・デプロイ）                                             | 数分                        |
+| dev → 本番の初回昇格                                                    | Namespace にラベル → 昇格 PR → レビュー → マージ                                                         | 最大 1 時間 + レビュー      |
+| 昇格済みアプリの追従                                                    | dev を更新するだけ → 自動で追従 PR → レビュー → マージ                                                   | 最大 1 時間 + レビュー      |
 
 ## 1. プラットフォーム変更のフロー
 
@@ -172,11 +172,11 @@ components/apps/<app>/
 
 **アプリの DB も同じ Dev Namespace の Application に同居させて昇格します。** アプリの DB（PostgreSQL / MySQL / MariaDB 等）は dev も本番もクラスタ内に置きます。同じ Dev Namespace 内の `Application` に `statefulset` コンポーネント + `storage`（PVC）トレイトとして配置すれば、`vela-promote` がアプリと DB をまとめて `prod-<app>` へ昇格します（DB の中身は空で作成）。アプリ設定内に書かれた dev Namespace 宛ての FQDN（`<Service>.<dev Namespace>.svc.cluster.local`）は、同一 Namespace 内の短縮名 `<Service>` へ自動で書き換えられます。Secret の値は読めないので、Secret Manager に本番の値を入れるときにホスト名を `<Service>` だけにしてください（PR 本文にも出ます）。DB のバックアップは dev・本番とも毎日取られます。本番の PVC のファイル（アップロードなど）も毎日取られます（[BACKUP.md](BACKUP.md)）。なお、本番だけ既存の外部 DB（Cloud SQL 等）に繋ぐため dev 側のローカル DB を昇格したくない場合は、該当コンポーネントの `annotations` / `labels` トレイトに `wax100.io/dev-only: "true"` を付けておくと、`vela-promote` が本番昇格時にそのコンポーネントを自動除外します（他コンポーネントの `dependsOn` やポリシー参照からも自動で外れるため、VelaUX 上は 1 つの Application のまま運用でき、本番の `overlays/production/` に Cloud SQL Auth Proxy 等の接続リソースを置けます）。
 
-### 3.1.1 2 回目以降（追従・イメージ更新 PR）
+### 3.1.1 2 回目以降（追従・イメージ自動更新）
 
 一度 `components/apps/` に載ったアプリは、**ラベル無しで自動的に追従されます**。ジョブが毎時 dev の状態を見に行き、差分があれば PR を立てます。同じアプリの PR が開いている間は新しい PR を立てません。
 
-また、`terraform/variables.tf`（または `terraform/terraform.tfvars`）の `app_build_triggers.<app>.prod_pr_components` にコンポーネント名を設定しているアプリは、アプリリポジトリへの push を契機に Cloud Build がイメージを `:sha-<commit>` で push した直後、**Dev 環境が停止・削除されていても** `components/apps/<app>/base/application.yaml` と `_result.json` を更新する PR（単一ローリングブランチ `chore/bump-<app>-image`）を自動作成・更新します（既存の `vela-promote-github-token` を共用。マージは常に手動）。
+また、`terraform/variables.tf`（または `terraform/terraform.tfvars`）の `app_build_triggers.<app>.prod_deploy_components` にコンポーネント名を設定しているアプリは、アプリリポジトリへの push を契機に Cloud Build がイメージを `:sha-<commit>` で push した直後、**Dev 環境が停止・削除されていても** `components/apps/<app>/base/application.yaml` と `_result.json` を自動更新します（既存の `vela-promote-github-token` を共用）。反映方式は `prod_deploy_mode` でアプリごとに選べます（`"pr"`〔既定〕: 単一ローリング PR `chore/bump-<app>-image` を作成・更新、`"direct"`: PR を作らず `main` へ fast-forward コミットして `manifest-sync` → Config Sync で自動反映）。
 
 ### 3.2 昇格時に落とされるもの・検査されるもの
 
@@ -193,7 +193,7 @@ dev から昇格対象が一時的に消えても（アプリの削除や再デ�
 
 その Namespace は Config Sync の管理下に入り、`velaux-cluster-boundary` VAP と Kyverno の `velaux-namespace-boundary` が VelaUX からの書き込みを拒否します。一方で `overlays/production/velaux-sync.yaml` により、VelaUX の `Production (GitOps Read-Only)` プロジェクトから状態・トポロジ・Pod・ログ・イベントを確認できます。本番の変更は `components/apps/` への PR で行い、dev 側を更新すれば追従 PR が自動で立ちます。
 
-PR のマージは**常に手動**です。本番に出るものは必ず人が見る、という前提を保っています。
+`vela-promote` や `prod_deploy_mode = "pr"` の PR マージは手動ですが、アプリ単位で `prod_deploy_mode = "direct"` を明示した場合は、アプリのイメージ更新のみ `main` へ fast-forward コミットして自動反映できます（`:sha-<commit>` が Git 履歴に残るため `git revert` でロールバック可能）。
 
 ## 4. 経路が交差する箇所
 
@@ -213,4 +213,4 @@ PR のマージは**常に手動**です。本番に出るものは必ず人が�
 - **Config Sync → Artifact Registry**: `config-sync-sa` + Workload Identity。リポジトリ認証情報をクラスタに置かない
 - **KubeVela (`vela-core`) → GKE API**: `vela-system/kubevela-vela-core` ServiceAccount（最小権限 `kubevela-vela-core:manager` + VAP `vela-core-cluster-boundary`）
 - **VelaUX → GKE API**: `vela-system/kubevela-ux` ServiceAccount（最小権限 `velaux-minimal` + `velaux-store-datastore` + VAP `velaux-cluster-boundary`）
-- **昇格ジョブ / アプリビルド本番 PR → GitHub**: Secret Manager の `vela-promote-github-token`（`k8s-platform` の Contents / Pull requests: Read and write。`vela-promote` は Namespace `infra` の ExternalSecret 経由、`app-builder-sa` は `prod_pr_components` 有効時に単一 Secret 限定の `secretAccessor` 経由で参照）
+- **昇格ジョブ / アプリビルド本番更新 → GitHub**: Secret Manager の `vela-promote-github-token`（`k8s-platform` の Contents / Pull requests: Read and write。`vela-promote` は Namespace `infra` の ExternalSecret 経由、`app-builder-sa` は `prod_deploy_components` 有効時に単一 Secret 限定の `secretAccessor` 経由で参照）

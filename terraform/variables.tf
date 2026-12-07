@@ -331,15 +331,17 @@ variable "app_build_triggers" {
     build_timeout          = optional(string, "1200s")
     disabled               = optional(bool, false)
     auto_deploy_components = optional(list(string), [])
-    prod_pr_components     = optional(list(string), [])
+    prod_deploy_components = optional(list(string), [])
+    prod_deploy_mode       = optional(string, "pr")
   }))
-  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). When cloudbuild_filename is null (default), setting auto_deploy_components calls the VelaUX custom webhook after image push to update Dev, and setting prod_pr_components opens or updates a production image bump PR on github_platform_repo (components/apps/<key>/base/application.yaml and _result.json) even when Dev is not running. Private repositories can be configured in gitignored terraform.tfvars."
+  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). When cloudbuild_filename is null (default), setting auto_deploy_components calls the VelaUX custom webhook after image push to update Dev, and setting prod_deploy_components updates production manifests (components/apps/<key>/base/application.yaml and _result.json) on github_platform_repo even when Dev is not running. prod_deploy_mode controls whether updates open/update a PR (\"pr\", default) or fast-forward commit directly to main (\"direct\") for automatic rollout. Private repositories can be configured in gitignored terraform.tfvars."
   default = {
     robopolice = {
       github_repo            = "RoboPolice"
       branch                 = "master"
       auto_deploy_components = ["robopolice-app"]
-      prod_pr_components     = ["robopolice-app"]
+      prod_deploy_components = ["robopolice-app"]
+      prod_deploy_mode       = "direct"
     }
   }
 
@@ -388,13 +390,21 @@ variable "app_build_triggers" {
   validation {
     condition = alltrue([
       for _, v in var.app_build_triggers :
-      length(v.prod_pr_components) == length(distinct(v.prod_pr_components)) &&
+      length(v.prod_deploy_components) == length(distinct(v.prod_deploy_components)) &&
       alltrue([
-        for c in v.prod_pr_components :
+        for c in v.prod_deploy_components :
         can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", c))
       ])
     ])
-    error_message = "app_build_triggers の prod_pr_components には重複のない英小文字・数字・ハイフン（1〜63 文字）の KubeVela コンポーネント名を指定してください。"
+    error_message = "app_build_triggers の prod_deploy_components には重複のない英小文字・数字・ハイフン（1〜63 文字）の KubeVela コンポーネント名を指定してください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for _, v in var.app_build_triggers :
+      contains(["pr", "direct"], v.prod_deploy_mode)
+    ])
+    error_message = "app_build_triggers の prod_deploy_mode には \"pr\"（PR 作成・更新）または \"direct\"（main へ直接コミット）を指定してください。"
   }
 }
 

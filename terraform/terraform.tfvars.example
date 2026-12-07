@@ -40,22 +40,25 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 # Private リポジトリ名など公開リポジトリに書きたくないアプリはここ（gitignored）へ追記する。
 # - auto_deploy_components: ビルド完了後に VelaUX の custom Webhook を呼び出し、Dev 環境を自動再デプロイ
 #   （Secret Manager の velaux-webhook-<アプリキー> へ VelaUX トリガーのトークン登録が必要）
-# - prod_pr_components: ビルド完了後に k8s-platform（components/apps/<アプリキー>/base/application.yaml と
-#   _result.json）の本番イメージを :sha-<commit> へ更新する PR を自動作成・更新（Dev が停止中でも動作。
-#   既存の Secret Manager vela-promote-github-token を共用）
+# - prod_deploy_components: ビルド完了後に k8s-platform（components/apps/<アプリキー>/base/application.yaml と
+#   _result.json）の本番イメージを :sha-<commit> へ更新（Dev が停止中でも動作。既存の vela-promote-github-token を共用）
+# - prod_deploy_mode: "pr"（既定: ローリング PR chore/bump-<アプリキー>-image を作成・更新）または
+#   "direct"（PR を作らず main へ fast-forward コミットして Config Sync で自動反映）
 # NOTE: ここで定義すると variables.tf の既定値を上書きするため、robopolice も残す場合は併記すること。
 # app_build_triggers = {
 #   robopolice = {
 #     github_repo            = "RoboPolice"
 #     branch                 = "master"
 #     auto_deploy_components = ["robopolice-app"]
-#     prod_pr_components     = ["robopolice-app"]
+#     prod_deploy_components = ["robopolice-app"]
+#     prod_deploy_mode       = "direct"
 #   }
 #   my-private-app = {
 #     github_repo            = "my-private-app"
 #     branch                 = "main"
 #     auto_deploy_components = ["my-private-app"]
-#     prod_pr_components     = ["my-private-app"]
+#     prod_deploy_components = ["my-private-app"]
+#     prod_deploy_mode       = "pr"
 #   }
 # }
 
