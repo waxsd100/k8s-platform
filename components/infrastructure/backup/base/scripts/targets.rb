@@ -4,12 +4,13 @@
 # バックアップの対象を決める。db-backup と pvc-backup で「何を DB と見なすか」を共有する。
 #
 #   ruby targets.rb db  PODS_JSON                    → "<OK|UNREADY> <ns> <pod> <container> <engine> <ダンプ名>"
-#   ruby targets.rb pvc PVCS_JSON PODS_JSON PVS_JSON → "<OK|NOCSI|UNBOUND|STUCK|LOST> <ns> <pvc> <storageClass か ->"
+#   ruby targets.rb pvc PVCS_JSON PODS_JSON PVS_JSON → "<OK|NOCSI|UNBOUND|STUCK|LOST> <ns> <pvc>"
 #
 # どちらも Pod / PVC に wax100.io/backup: "false" があれば外す。
 
 require "json"
 require "set"
+require_relative "common"
 
 # DB と見なすコンテナ: そのポートを containerPort に宣言しているもの。イメージ名では決めない
 # （pgvector/pgvector・postgis/postgis・timescale/timescaledb のような派生イメージも、
@@ -27,24 +28,6 @@ PROD_NAMESPACE = /\Aprod-/
 SNAPSHOT_DRIVER = "pd.csi.storage.gke.io"
 DNS_LABEL = /\A[a-z0-9]([-a-z0-9]*[a-z0-9])?\z/
 STALE_FAILED_REASONS = %w[Evicted Shutdown NodeAffinity].freeze
-
-def safe_dig(obj, *keys)
-  cur = obj
-  keys.each do |k|
-    return nil unless cur.is_a?(Hash)
-
-    cur = cur[k]
-  end
-  cur
-end
-
-def safe_hash(val)
-  val.is_a?(Hash) ? val : {}
-end
-
-def safe_array(val)
-  val.is_a?(Array) ? val : []
-end
 
 def items(path)
   data = JSON.parse(File.read(path))
@@ -316,8 +299,7 @@ def pvc_targets(pvcs, pods, pvs)
       elsif vol_name.empty? || safe_dig(pvs_by_name[vol_name], "spec", "csi", "driver") != SNAPSHOT_DRIVER then "NOCSI"
       else "OK"
       end
-    storage_class = safe_dig(pvc, "spec", "storageClassName").to_s
-    puts [state, ns, name, storage_class.empty? ? "-" : storage_class].join(" ")
+    puts [state, ns, name].join(" ")
   end
 end
 

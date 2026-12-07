@@ -1349,7 +1349,9 @@
           ],
           "volumes": [
             {
-              "emptyDir": {},
+              "emptyDir": {
+                "sizeLimit": "256Mi"
+              },
               "name": "tmp"
             }
           ]

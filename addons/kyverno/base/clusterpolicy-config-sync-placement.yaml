@@ -39,6 +39,14 @@ spec:
   background: false
   webhookConfiguration:
     failurePolicy: Ignore
+    matchConditions:
+      - name: only-config-sync-namespaces
+        expression: >-
+          request.namespace in [
+            'config-management-system',
+            'config-management-monitoring',
+            'resource-group-system'
+          ]
   rules:
     - name: inject-platform-pool-scheduling
       match:

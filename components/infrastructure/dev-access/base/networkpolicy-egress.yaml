@@ -6,8 +6,8 @@
 #      Namespace の Ingress が縛る）。多層防御として Config Sync 管理下およびシステム・プラットフォーム
 #      Namespace を明示的に除外する（clusterpolicy-environment-isolation.yaml と同じ除外一覧）。
 #   2. DNS（UDP / TCP 53）。上の名前解決に使う。クラスタの DNS は Cloud DNS for GKE（terraform/gke.tf の
-#      cluster_dns = CLOUD_DNS）で、宛先は 169.254.169.254。移行中は kube-dns（kube-system）も動くので両方を開ける。
-#      NodeLocal DNSCache は無効（terraform/gke.tf に dns_cache_config が無い）なので 169.254.20.10 は開けない。
+#      cluster_dns = CLOUD_DNS）で、宛先は 169.254.169.254。移行中の kube-dns（kube-system）および
+#      GKE ローカル DNS プロキシ（169.254.20.10）も合わせて許可する。
 #
 # これで、dev-access の Pod から本番（prod-*）の Pod、メタデータサーバの DNS 以外のポート、
 # インターネットには出られなくなる。dev-access の着信は networkpolicy.yaml（deny-ingress）のまま。

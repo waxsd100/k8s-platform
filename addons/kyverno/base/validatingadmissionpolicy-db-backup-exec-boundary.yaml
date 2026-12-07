@@ -37,6 +37,7 @@ spec:
         !(
           variables.reqNs in [
             'default',
+            'prod',
             'kyverno',
             'infra',
             'external-secrets',
