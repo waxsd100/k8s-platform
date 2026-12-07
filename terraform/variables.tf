@@ -301,6 +301,21 @@ variable "github_repo_platform" {
   default     = "waxsd100-k8s-platform"
 }
 
+variable "github_platform_repo" {
+  type        = string
+  description = "GitHub repository (owner/repo) for the k8s platform manifests where Cloud Build opens production image update PRs."
+  default     = "waxsd100/k8s-platform"
+
+  validation {
+    condition = (
+      can(regex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$", var.github_platform_repo)) &&
+      !endswith(var.github_platform_repo, "/.") &&
+      !endswith(var.github_platform_repo, "/..")
+    )
+    error_message = "github_platform_repo は owner/repo 形式（例: waxsd100/k8s-platform）で指定してください。"
+  }
+}
+
 # =============================================================================
 # アプリコンテナイメージビルド (Cloud Build -> Artifact Registry apps)
 # =============================================================================
@@ -316,13 +331,17 @@ variable "app_build_triggers" {
     build_timeout          = optional(string, "1200s")
     disabled               = optional(bool, false)
     auto_deploy_components = optional(list(string), [])
+    prod_deploy_components = optional(list(string), [])
+    prod_deploy_mode       = optional(string, "pr")
   }))
-  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). Setting auto_deploy_components calls the VelaUX custom webhook after image push to update those components to :sha-$COMMIT_SHA and redeploy Dev. Private repositories can be configured in gitignored terraform.tfvars."
+  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). When cloudbuild_filename is null (default), setting auto_deploy_components calls the VelaUX custom webhook after image push to update Dev, and setting prod_deploy_components updates production manifests (components/apps/<key>/base/application.yaml and _result.json) on github_platform_repo even when Dev is not running. prod_deploy_mode controls whether updates open/update a PR (\"pr\", default) or fast-forward commit directly to main (\"direct\") for automatic rollout. Private repositories can be configured in gitignored terraform.tfvars."
   default = {
     robopolice = {
       github_repo            = "RoboPolice"
       branch                 = "master"
       auto_deploy_components = ["robopolice-app"]
+      prod_deploy_components = ["robopolice-app"]
+      prod_deploy_mode       = "direct"
     }
   }
 
@@ -366,6 +385,26 @@ variable "app_build_triggers" {
       ])
     ])
     error_message = "app_build_triggers の auto_deploy_components には重複のない英小文字・数字・ハイフン（1〜63 文字）の VelaUX コンポーネント名を指定してください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for _, v in var.app_build_triggers :
+      length(v.prod_deploy_components) == length(distinct(v.prod_deploy_components)) &&
+      alltrue([
+        for c in v.prod_deploy_components :
+        can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", c))
+      ])
+    ])
+    error_message = "app_build_triggers の prod_deploy_components には重複のない英小文字・数字・ハイフン（1〜63 文字）の KubeVela コンポーネント名を指定してください。"
+  }
+
+  validation {
+    condition = alltrue([
+      for _, v in var.app_build_triggers :
+      contains(["pr", "direct"], v.prod_deploy_mode)
+    ])
+    error_message = "app_build_triggers の prod_deploy_mode には \"pr\"（PR 作成・更新）または \"direct\"（main へ直接コミット）を指定してください。"
   }
 }
 

@@ -47,9 +47,9 @@ resource "google_secret_manager_secret" "cloudflared_tunnel_token" {
   depends_on = [google_project_service.enabled_apis]
 }
 
-# 昇格 PR を立てるための GitHub トークン
+# 昇格 PR・本番イメージ自動更新のための GitHub トークン
 # 値は Fine-grained PAT（k8s-platform の Contents / Pull requests: Read and write）を
-# 手動で登録する
+# 手動で登録する（vela-promote と、prod_deploy_components 有効時の app-builder-sa で共用）
 resource "google_secret_manager_secret" "vela_promote_github_token" {
   secret_id = "vela-promote-github-token"
   replication {
