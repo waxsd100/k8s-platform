@@ -71,7 +71,7 @@ API キー・Bot トークン・DB パスワード等を環境変数や ConfigMa
 
 - アプリ作成前: 左メニュー **「環境一覧」** → 対象環境 `dev-<app>` の **南京錠アイコン（シークレット）** → **「シークレット作成」**
 - アプリ作成後: 対象アプリ → 環境 `dev-<app>` → **「シークレット」タブ** → **「シークレット作成」**（コンポーネントが参照中の未作成シークレット・不足キーがあれば自動で補完ボタンが出ます）
-- 既知のキーは **プリセット（PostgreSQL / MySQL / Redis・ランダムパスワード自動生成）**・**「GitHub `.env.example` 取得」**（`owner/repo` 指定で機密キーを自動抽出）・**「`.env` から一括入力」**・各行の **ランダム生成ボタン** で入力できます。
+- 既知のキーは **プリセット（PostgreSQL / MySQL / MariaDB / MongoDB / Redis / Valkey / RabbitMQ / Meilisearch / Qdrant / RustFS (S3)・ランダムパスワード自動生成）**・**「GitHub `.env.example` 取得」**（`owner/repo` 指定で機密キーを自動抽出）・**「`.env` から一括入力」**・各行の **ランダム生成ボタン** で入力できます。
 
 （`kubectl` で作成したい場合は `kubectl --context wax100-dev -n dev-<app> create secret generic <app>-secret --from-literal=API_KEY='...'` も引き続き使えます。）
 
@@ -82,13 +82,13 @@ API キー・Bot トークン・DB パスワード等を環境変数や ConfigMa
 `Develop` プロジェクト → **「アプリケーション」→「新規作成」**:
 
 - **名前**: `<app>` / **環境**: `dev-<app>`
-- **DB / Redis の追加（1クリック）**: コンポーネント画面の **「DB / Redis をクイック追加」** から **PostgreSQL 18 だけ / Redis 7 だけ / MySQL 8.0 だけ** を個別に作成できます（DB はランダムパスワード Secret・`standard-rwo` PVC・`pgvector` トグルまで自動構成）。
-- **アプリコンポーネントの環境変数自動入力**: コンポーネント作成・編集画面の **「環境変数を自動入力」** バーから、同一アプリ内の DB / Redis 接続変数（`PGHOST` / `PGPORT` / `PGDATABASE` / `PGUSER` / `PGPASSWORD`・`REDIS_HOST` 等）および環境 Secret の全キーを 1 クリックで `env:` へ流し込めます。
+- **DB / ミドルウェアの追加（1 クリック）**: コンポーネント画面の **「サービスをクイック追加」** から **12 種**（PostgreSQL 18 / MySQL 8.0 / MariaDB 11 / MongoDB 8 / Redis 7・8 / Valkey 8 / NATS 2 / RabbitMQ 4 / Meilisearch / Qdrant / RustFS (S3) / Mailpit）を個別に 1 クリック追加できます（パスワード・API キー用 Secret・`standard-rwo` PVC・内部 Service・計 9 サービスの拡張／プラグイン選択まで自動構成、作成後の拡張編集にも対応）。
+- **アプリコンポーネントの環境変数自動入力・`${{...}}` 参照**: コンポーネント作成・編集画面の **「環境変数を自動入力」** バーから、同一アプリ内の各サービス接続変数（`PG*` / `MYSQL_*` / `MONGO_*` / `REDIS_*` / `NATS_*` / `RABBITMQ_*` / `MEILI_*` / `QDRANT_*` / `S3_*` / `SMTP_*`）および環境 Secret の全キーを 1 クリックで `env:` へ流し込めます。さらに **「`${{...}}` 参照 / `.env` 入力」** で `REDIS_PASSWORD="${{Redis.REDIS_PASSWORD}}"` や `BOT_TOKEN="${{Secret.<secret名>.BOT_TOKEN}}"` のような参照変数を Kubernetes の `secretKeyRef` / `$(VAR)` へ安全に自動変換できます。
 - コンテナイメージは事前に push 済みのものを使用（クラスタ内にビルダーは置かない）。
   - **GCP 完結 / Private リポ（推奨）**: `terraform/app-builds.tf`（`var.app_build_triggers`）にリポジトリを登録すると、Cloud Build が自動で `asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}` へ push し、GKE ノードが `imagePullSecrets` なしで pull できます。
   - **Public イメージ**: Docker Hub / GHCR（`ghcr.io` は Public のみ `ghcr-cache` 経由で pull 可）もそのまま指定可能。
 
-#### 利用可能な厳選 48 定義（`vela-application-guard` 許可リスト）
+#### 利用可能な厳選 48 定義（Application 43 定義・昇格対象 41 定義＋Ingress 変換 2 種）
 
 - **ComponentDefinition（5 種）**:
   - `webservice`: HTTP/Web サーバー・API（外部公開や Service を伴う常駐アプリ）
@@ -96,27 +96,34 @@ API キー・Bot トークン・DB パスワード等を環境変数や ConfigMa
   - `task`: 1 回実行ジョブ（マイグレーション等）
   - `cron-task`: 定期バッチ（CronJob）
   - `statefulset`: DB（PostgreSQL / MySQL / MariaDB 等）や永続ステートを持つワークロード
-- **主な TraitDefinition（全 25 種）**:
-  - 公開: `gateway` または `ingress-1-20`（Dev は `dev-<app>.wax100.io` のみ）、`expose`
-  - 設定・機密: `env`、`annotations`、`labels`、`command`、`lifecycle`、`startup-probe`
-  - ストレージ: `storage`、`volumes`、`pvc`（`standard-rwo` のみ。`hostPath` / `manual` 等は禁止）
-  - 拡張・制御: `scaler`、`hpa`、`cpuscaler`、`resource`、`k8s-update-strategy`、`init-container`、`sidecar`、`affinity`、`topologyspreadconstraints`、`hostalias`、`securitycontext`、`podsecuritycontext`、`service-account`（`privileges` 指定不可）
+- **TraitDefinition（全 25 種）**:
+  - 公開（2 種・昇格時は本番 Ingress へ変換）: `gateway`, `ingress-1-20`（Dev は `dev-<app>.wax100.io` のみ）
+  - 内部公開・設定: `expose`, `env`, `annotations`, `labels`, `command`, `lifecycle`, `startup-probe`
+  - ストレージ: `storage`, `volumes`, `pvc`（`standard-rwo` のみ。`hostPath` / `manual` 等は禁止）
+  - 拡張・制御: `scaler`, `hpa`, `cpuscaler`, `resource`, `k8s-update-strategy`, `init-container`, `sidecar`, `affinity`, `topologyspreadconstraints`, `hostalias`, `securitycontext`, `podsecuritycontext`, `service-account`（`privileges` 指定不可）
 - **PolicyDefinition（6 種）**: `topology`（自 Namespace・`local` のみ）, `override`, `apply-once`, `read-only`, `garbage-collect`, `shared-resource`
 - **WorkflowStepDefinition（7 種）**: `deploy`, `apply-component`, `apply-application`, `suspend`, `step-group`, `clean-jobs`, `print-message-in-status`
 - **SourceDefinition（5 種、1.12+）**: `configmap-local`, `vela-config`, `vela-env`, `vela-app`, `vela-component`（CEL `$( )` 式を使う場合は Application に `app.oam.dev/cel-expressions: "true"` アノテーションを付与）
 
 #### 補足・禁止事項
 
-- **PostgreSQL 18 の永続化と拡張**: 公式 `postgres:18` を `statefulset`（`ports`: `5432` / `expose: true`）で配置し、`storage` トレイトの PVC マウント先は必ず **`/var/lib/postgresql`** にしてください（PG 18 の `PGDATA=/var/lib/postgresql/18/docker` 仕様のため `/var/lib/postgresql/data` は起動不可）。`pgvector` 等を使う場合は `annotations` トレイトで `wax100.io/postgres-extensions: "vector"` を付与してください。
+- **PostgreSQL 18 の永続化と拡張**: 公式 `postgres:18` を `statefulset`（`ports`: `5432` / `expose: true`）で配置し、`storage` トレイトの PVC マウント先は必ず **`/var/lib/postgresql`** にしてください（PG 18 の `PGDATA=/var/lib/postgresql/18/docker` 仕様のため `/var/lib/postgresql/data` は起動不可）。`pgvector` 等 19 種の拡張を使う場合は `annotations` トレイトで `wax100.io/postgres-extensions: "vector"` を付与してください。
 - **使用不可（VAP が拒否）**: `k8s-objects` / `raw` / `ref-objects` / `vela-cli` / `apply-terraform-*` / `daemon` / `helm`、`app.oam.dev/{service-account-name,username,group}` アノテーション、`service-account` の `privileges`、他 Namespace や非 `local` クラスタ向けの `topology`、`hostPath` ボリューム、`type: ExternalName` Service。
 
 ## 4. Dev 環境のデバッグ（port-forward）
 
-Dev の Pod はすべて gVisor（GKE Sandbox）で動くため直接の `kubectl port-forward` が使えません。中継スクリプトを使用してください。
+Dev の Pod はすべて gVisor（GKE Sandbox）で動くため直接の `kubectl port-forward` が使えません。中継スクリプトを使用してください（詳細は `docs/KUBEVELA_SETUP.md` §7）。
 
 ```bash
+# macOS / Linux / WSL / Cloud Shell
 bash hack/dev-port-forward.sh dev-<app> <Service名> <ポート> [ローカルポート]
 # 例: bash hack/dev-port-forward.sh dev-robopolis postgres 5432
+```
+
+```powershell
+# Windows PowerShell
+.\hack\dev-port-forward.ps1 dev-<app> <Service名> <ポート> [ローカルポート]
+# 例: .\hack\dev-port-forward.ps1 dev-robopolis postgres 5432 -Context wax100-dev
 ```
 
 ## 5. 本番への昇格（`vela-promote`）
@@ -134,7 +141,9 @@ kubectl --context wax100-admin label ns dev-<app> wax100.io/public=true
 kubectl --context wax100-admin label ns dev-<app> wax100.io/single-replica=true
 ```
 
-- **Dev 専用コンポーネントの昇格除外（外部 DB / Cloud SQL 併用時）**: Dev ではローカル DB を同じ Application に同居させつつ本番だけ外部 DB（Cloud SQL Auth Proxy 等）に繋ぐ場合は、該当コンポーネントの `annotations` または `labels` トレイトに **`wax100.io/dev-only: "true"`** を付与すると本番昇格時に自動除外されます。
+- **Dev 専用コンポーネントの昇格除外＆既存 Cloud SQL 接続（オプトイン）**:
+  - Dev ではローカル DB を同じ Application に同居させつつ本番だけ外部 DB（既存 Cloud SQL 等）に繋ぐ場合は、該当コンポーネントの `annotations` または `labels` トレイトに **`wax100.io/dev-only: "true"`** を付与すると本番昇格時に自動除外されます。
+  - 本番からプロジェクト内の既存 Cloud SQL インスタンスへ静的鍵なしで接続する場合は、`terraform/variables.tf`（または `terraform/terraform.tfvars`）の **`cloud_sql_client_apps`** へ `<app>` を追加して `terraform apply` します（Workload Identity Federation で `prod-<app>/cloud-sql-proxy` ServiceAccount へ `roles/cloudsql.client` を付与）。本番の `components/apps/<app>/overlays/production/` に Cloud SQL Auth Proxy の Deployment / ServiceAccount を配置します。
 - **管理ダッシュボード・社内ツールの Cloudflare Access 保護（汎用）**: アプリ側に認証を持たない Web ダッシュボード等を公開する場合は、`terraform/variables.tf`（または `terraform/terraform.tfvars`）の **`access_protected_apps`** にアプリを追加して **先に `terraform apply`** します（`hostname` 省略で `<app>.wax100.io`、`protect_dev = true` で `dev-<app>.wax100.io` も自動保護、`bypass_paths` で `/youtube/websub` や `/webhooks/*` のみ認証除外、`allowed_emails` でアプリ固有メール許可も可能）。Cloudflare Access 適用後に Ingress（`/`）を公開することで無認証露出ゼロを保てます。
 - **Dev 停止中でもアプリ push から本番イメージを自動更新（汎用）**: `terraform/variables.tf`（または `terraform/terraform.tfvars`）の `app_build_triggers.<app>.prod_deploy_components` にコンポーネント名（例: `["robopolice-app"]`）を指定すると、Cloud Build のイメージ push 直後に `components/apps/<app>/base/application.yaml` と `_result.json` を `:sha-<commit>` へ更新します（既存の `vela-promote-github-token` を共用）。`prod_deploy_mode = "pr"`（既定）でローリング PR（`chore/bump-<app>-image`）作成・更新、`prod_deploy_mode = "direct"` で PR を作らず `main` へ fast-forward コミットして即自動反映できます。
 
@@ -149,8 +158,8 @@ kubectl --context wax100-admin logs -n infra job/vela-promote-manual -f
 
 ## 6. 片付け（削除手順）
 
-1. VelaUX UI で該当する **Application → Environment → Delivery Target** を順に削除します（Target 削除後も gVisor 隔離ラベル `usage.oam.dev/runtime=target` は Kyverno により維持されます）。
-2. Namespace 本体も完全に消す場合は、管理者コンテキストから `kubectl` で削除します（VelaUX UI からは仕様およびセキュリティ上 Namespace 削除不可）。
+1. **未昇格の Dev 環境（`wax100.io/promote=true` なし）**: VelaUX UI の **「環境」** または **「配信ターゲット」** 画面から、Kubernetes Namespace（`dev-<app>`）ごと直接削除できます（環境・ターゲット削除後に残った未使用 Dev Namespace も画面上部のバナーから 1 クリック削除可能）。
+2. **昇格済みの Dev Namespace（`wax100.io/promote=true` あり）**: 本番昇格中の誤削除を防ぐため VelaUX UI からの削除は VAP / Kyverno が拒否します。Dev を完全に片付ける場合は Headlamp（`dashboard.wax100.io`）または管理者コンテキストから削除してください（本番の `prod-<app>` は `components/apps/<app>/` を削除する PR で外します）。
 
 ```bash
 kubectl --context wax100-admin delete ns dev-<app>

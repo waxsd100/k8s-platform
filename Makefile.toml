@@ -21,6 +21,24 @@ if ${tmp_exists}
 end
 mkdir ${tmp_dir}
 
+# 削除済み・リネーム済みコンポーネントの孤立 _result.json が残らないよう、先に一掃してから再生成する
+stale_addons = glob_array addons/**/_result.json
+stale_comps = glob_array components/**/_result.json
+stale_files = array_concat ${stale_addons} ${stale_comps}
+for stale in ${stale_files}
+    norm_stale = replace ${stale} "\\" "/"
+    is_stale_chart = contains ${norm_stale} "/charts/"
+    if not ${is_stale_chart}
+        rm ${norm_stale}
+    end
+end
+
+env_cache = get_env KUSTOMIZE_RENDER_CACHE
+has_cache = not is_empty ${env_cache}
+if ${has_cache}
+    cache_dir = replace ${env_cache} "\\" "/"
+end
+
 addon_yaml = glob_array addons/**/kustomization.yaml
 addon_yml = glob_array addons/**/kustomization.yml
 addon_cap = glob_array addons/**/Kustomization
@@ -51,19 +69,31 @@ for file in ${kust_files}
     else
         echo "=== Building ${target_dir} ==="
         safe_name = replace ${target_dir} "/" "_"
-        rendered_yaml = concat ${tmp_dir} "/k8s_platform_rendered_" ${safe_name} ".yaml"
         yq_json = concat ${tmp_dir} "/k8s_platform_yq_" ${safe_name} ".json"
 
-        kust_code = exec --get-exit-code kustomize build --enable-helm ${target_dir} -o ${rendered_yaml}
-        if not eq ${kust_code} 0
-            rm -r ${tmp_dir}
-            assert false
+        use_cache = set false
+        if ${has_cache}
+            cached_yaml = concat ${cache_dir} "/" ${target_dir} "/rendered.yaml"
+            use_cache = is_path_exists ${cached_yaml}
+        end
+
+        if ${use_cache}
+            rendered_yaml = set ${cached_yaml}
+        else
+            rendered_yaml = concat ${tmp_dir} "/k8s_platform_rendered_" ${safe_name} ".yaml"
+            kust_code = exec --get-exit-code kustomize build --enable-helm ${target_dir} -o ${rendered_yaml}
+            if not eq ${kust_code} 0
+                rm -r ${tmp_dir}
+                assert false
+            end
         end
 
         # 空の Kustomization でも [null] ではなく [] になるよう null 文書を除外し、
         # jq -s -S "." で RFC 8259 準拠の単一 JSON 配列かつキー順ソート済みに整形する
         yq_out = exec yq -o=json "select(. != null)" ${rendered_yaml}
-        rm ${rendered_yaml}
+        if not ${use_cache}
+            rm ${rendered_yaml}
+        end
         if not eq ${yq_out.code} 0
             echo "yq execution failed: ${yq_out.stderr}"
             rm -r ${tmp_dir}
@@ -93,10 +123,6 @@ description = "kustomize buildとkubeconformを用いてローカルのCI検証�
 category = "GitOps"
 script_runner = "@duckscript"
 script = '''
-echo "=== Checking backup & manifest consistency ==="
-# DB ポート・restic 版・共通ユーティリティイメージ・クラスタ全体リソースの namespace・CIDR・イメージ pin・matchConditions 等を検査する
-exec --fail-on-error bash hack/check-backup-consistency.sh
-
 base_tmp = temp_dir
 base_tmp = replace ${base_tmp} "\\" "/"
 now = current_time
@@ -112,6 +138,27 @@ end
 mkdir ${tmp_dir}
 kc_cache = concat ${tmp_dir} "/kubeconform-cache"
 mkdir ${kc_cache}
+
+# KUSTOMIZE_RENDER_CACHE が未指定ならこのタスク専用の一時キャッシュを作り、
+# check-consistency.rb と後続の kubeconform（CI ではさらに hydrate）で kustomize build を 1 回に共有する
+env_cache = get_env KUSTOMIZE_RENDER_CACHE
+has_env_cache = not is_empty ${env_cache}
+if ${has_env_cache}
+    render_cache = replace ${env_cache} "\\" "/"
+else
+    render_cache = concat ${tmp_dir} "/rendered"
+    set_env KUSTOMIZE_RENDER_CACHE ${render_cache}
+end
+mkdir ${render_cache}
+
+echo "=== Checking backup & manifest consistency ==="
+# DB ポート・restic 版・共通ユーティリティイメージ・クラスタ全体リソースの namespace・CIDR・イメージ pin・matchConditions・定義 3 点整合等を検査する
+consistency_code = exec --get-exit-code bash hack/check-backup-consistency.sh
+if not eq ${consistency_code} 0
+    rm -r ${tmp_dir}
+    assert false
+end
+
 # CRD スキーマは取得元の更新で CI の結果が変わらないようコミット SHA で固定する
 crd_schema = set "https://raw.githubusercontent.com/datreeio/CRDs-catalog/3e8a8916ca1b7af6464606c2c2f5869dbafa9653/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
@@ -121,23 +168,13 @@ echo "=== Running kubeconform (Plain YAMLs) ==="
 # カタログ未収録 CRD は -ignore-missing-schemas によりスキップされ、実リソースは下の Kustomize builds で検証する）。
 cluster_yaml = glob_array clusters/**/*.yaml
 cluster_yml = glob_array clusters/**/*.yml
-yaml_files = array_concat ${cluster_yaml} ${cluster_yml}
-for file in ${yaml_files}
-    norm_file = replace ${file} "\\" "/"
-    is_chart = contains ${norm_file} "/charts/"
-    if not ${is_chart}
-        kc_code = exec --get-exit-code kubeconform -strict -ignore-missing-schemas -cache ${kc_cache} -schema-location default -schema-location ${crd_schema} -summary ${norm_file}
-        if not eq ${kc_code} 0
-            rm -r ${tmp_dir}
-            assert false
-        end
-    end
-end
-
 bootstrap_yaml = glob_array bootstrap/**/*.yaml
 bootstrap_yml = glob_array bootstrap/**/*.yml
-bootstrap_files = array_concat ${bootstrap_yaml} ${bootstrap_yml}
-for file in ${bootstrap_files}
+p1 = array_concat ${cluster_yaml} ${cluster_yml}
+p2 = array_concat ${bootstrap_yaml} ${bootstrap_yml}
+plain_files = array_concat ${p1} ${p2}
+
+for file in ${plain_files}
     norm_file = replace ${file} "\\" "/"
     is_chart = contains ${norm_file} "/charts/"
     if not ${is_chart}
@@ -177,20 +214,28 @@ for file in ${kust_files}
         dir = dirname ${norm_file}
         dir = replace ${dir} "\\" "/"
         echo "--- Validating: ${dir} ---"
-        safe_name = replace ${dir} "/" "_"
-        kust_tmp = concat ${tmp_dir} "/k8s_platform_kust_tmp_" ${safe_name} ".yaml"
-
-        kust_code = exec --get-exit-code kustomize build --enable-helm ${dir} -o ${kust_tmp}
-        if not eq ${kust_code} 0
-            rm -r ${tmp_dir}
-            assert false
+        cached_yaml = concat ${render_cache} "/" ${dir} "/rendered.yaml"
+        use_cache = is_path_exists ${cached_yaml}
+        if ${use_cache}
+            kust_tmp = set ${cached_yaml}
+        else
+            safe_name = replace ${dir} "/" "_"
+            kust_tmp = concat ${tmp_dir} "/k8s_platform_kust_tmp_" ${safe_name} ".yaml"
+            kust_code = exec --get-exit-code kustomize build --enable-helm ${dir} -o ${kust_tmp}
+            if not eq ${kust_code} 0
+                rm -r ${tmp_dir}
+                assert false
+            end
         end
+
         kc_code = exec --get-exit-code kubeconform -strict -ignore-missing-schemas -cache ${kc_cache} -schema-location default -schema-location ${crd_schema} -summary ${kust_tmp}
         if not eq ${kc_code} 0
             rm -r ${tmp_dir}
             assert false
         end
-        rm ${kust_tmp}
+        if not ${use_cache}
+            rm ${kust_tmp}
+        end
     end
 end
 

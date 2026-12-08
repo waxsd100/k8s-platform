@@ -27,26 +27,23 @@ addons/kubevela/
     ├── kustomization.yaml       # Kustomize images FieldSpec 衝突回避のため分離した ConfigTemplate 群
     └── vela-core-http-deny.yaml # 1.12 同梱の ConfigTemplate (vela-core-http-deny)
 
-components/infrastructure/velaux/
-├── base/
-│   ├── kustomization.yaml
-│   ├── namespace.yaml           # velaux-store (PSS enforce/warn/audit: restricted、Pod なし)
-│   ├── deployment.yaml          # ghcr.io/waxsd100/velaux:main-ja@sha256:... (kubeapi datastore)
-│   ├── service.yaml             # velaux-server (ClusterIP :8000)
-│   ├── rbac.yaml                # velaux-minimal + velaux-store-datastore + 事前作成 kubevela:writer*
-│   ├── networkpolicy.yaml       # velaux-allow-from-cloudflared (:8000) + Egress + velaux-store-deny-all
-│   ├── production-project.yaml  # ConfigMap/pj-production (owner: admin, Production GitOps Read-Only)
-│   ├── develop-project.yaml     # ConfigMap/pj-develop (owner: admin, Develop)
-│   ├── views.yaml               # 8 VelaQL ビュー ConfigMap (3 件ハードニング + 1 件空スタブ化)
-│   ├── reports.yaml             # 12 ビルトインレポート ConfigMap (GitOps 事前配置)
-│   └── schemas.yaml             # 14 UI スキーマ ConfigMap
-└── overlays/production/
-    └── kustomization.yaml
+components/infrastructure/velaux/base/
+├── kustomization.yaml
+├── namespace.yaml               # velaux-store (PSS enforce/warn/audit: restricted、Pod なし)
+├── deployment.yaml              # ghcr.io/waxsd100/velaux:main-ja@sha256:... (kubeapi datastore、tmp emptyDir 256Mi 上限)
+├── service.yaml                 # velaux-server (ClusterIP :8000)
+├── rbac.yaml                    # velaux-minimal + velaux-store-datastore + 事前作成 kubevela:writer*
+├── networkpolicy.yaml           # velaux-allow-from-cloudflared (:8000) + Egress + velaux-store-deny-all
+├── production-project.yaml      # ConfigMap/pj-production (owner: admin, Production GitOps Read-Only)
+├── develop-project.yaml         # ConfigMap/pj-develop (owner: admin, Develop)
+├── views.yaml                   # 8 VelaQL ビュー ConfigMap (3 件ハードニング + 1 件空スタブ化)
+├── reports.yaml                 # 12 ビルトインレポート ConfigMap (GitOps 事前配置)
+└── schemas.yaml                 # 14 UI スキーマ ConfigMap
 
 components/infrastructure/vela-promote/base/
-├── kustomization.yaml           # 共通ユーティリティイメージ (ruby / alpine/kubectl) の digest pin
+├── kustomization.yaml           # 共通ユーティリティイメージ (ruby / alpine/kubectl) の digest pin + scripts ConfigMap 生成
 ├── cronjob.yaml                 # Namespace infra で毎時 15 分に実行される昇格 CronJob
-├── promote.rb                   # Application CR 整形・機密スキャン・velaux-sync.yaml 生成
+├── scripts/                     # run.sh・promote.rb・validator.rb・sanitizer.rb・secret_scanner.rb・yaml_codec.rb・github_pr.rb・update_apps_kustomization.rb
 ├── rbac.yaml                    # Secret 読取ゼロの最小権限 RBAC
 ├── external-secret.yaml         # Secret Manager (vela-promote-github-token) からの同期
 └── networkpolicy.yaml           # vela-promote-egress-restrict (API・GitHub HTTPS・DNS のみ)
@@ -73,17 +70,7 @@ components/infrastructure/vela-promote/base/
 
 - `terraform/terraform.tfvars` に `cloudflare_account_id`・`cloudflare_zone_id`・`cloudflare_access_team_name`・`platform_admin_emails` を設定します。
 - Secret Manager に `cloudflare-api-token` と `vela-promote-github-token` を登録してから 2 回目の `terraform apply` を実行します。
-
-Terraform（`terraform/cloudflare-tunnel.tf`・`terraform/cloudflare-access.tf`）が作成するルーティングは次のとおりです。
-
-| hostname                          | 転送先                                                       | アクセス制御                                                                          |
-| :-------------------------------- | :----------------------------------------------------------- | :------------------------------------------------------------------------------------ |
-| `vela.wax100.io/api/v1/webhook/*` | `http://velaux-server.vela-system.svc.cluster.local:8000`    | Cloudflare Access（Cloud Build 専用 Service Token）+ `origin_request.access` JWT 検証 |
-| `vela.wax100.io`                  | `http://velaux-server.vela-system.svc.cluster.local:8000`    | Cloudflare Access（管理者メール許可リスト）+ `origin_request.access` JWT 検証         |
-| `dashboard.wax100.io`             | `http://headlamp.headlamp.svc.cluster.local:80`              | 同上                                                                                  |
-| `backup.wax100.io`                | `http://backrest.infra.svc.cluster.local:9898`               | 同上                                                                                  |
-| `*.wax100.io`                     | `http://ingress-nginx-controller.infra.svc.cluster.local:80` | アプリ次第                                                                            |
-| （その他）                        | `http_status:404`                                            | なし                                                                                  |
+- Cloudflare Tunnel・Access のルーティング一覧（`vela.wax100.io` / `/api/v1/webhook/*` / `dashboard.wax100.io` / `backup.wax100.io` / `access_protected_apps` / `*.wax100.io`）は [ARCHITECTURE.md](ARCHITECTURE.md) の §5 を参照してください。
 
 公開 URL は `terraform output velaux_url` で確認できます。ホスト名を変更する場合は `terraform/variables.tf` の `velaux_hostname`（既定 `vela.wax100.io`）を変更します。
 
@@ -99,7 +86,7 @@ cargo make pre-commit
 
 ```powershell
 kubectl get pods -n vela-system
-kubectl get cm -n velaux-store pj-production
+kubectl get cm -n velaux-store pj-production pj-develop
 kubectl get componentdefinitions -n vela-system
 ```
 
@@ -108,14 +95,14 @@ kubectl get componentdefinitions -n vela-system
 1. ブラウザで `https://vela.wax100.io` を開き、Cloudflare Access の認証を通過します。
 2. 初回初期化画面（`InitAdmin`）で、**推測されにくい任意の管理者ユーザー名**と強力なパスワード・メールアドレスを登録して初期化します。
 
-   > **補足**: `components/infrastructure/velaux/base/production-project.yaml` の `ConfigMap/pj-production` には `client.lifecycle.config.k8s.io/mutation: ignore` を付与しています。初回作成は Config Sync が行い、その後 `InitAdmin` が `owner` を任意の管理者名で上書きしても Config Sync が差し戻さないため、`admin` 以外のユーザー名で安全に初期化できます（公開リポジトリに実ユーザー名を記載する必要もありません）。
+   > **補足**: `components/infrastructure/velaux/base/production-project.yaml` の `ConfigMap/pj-production` および `develop-project.yaml` の `ConfigMap/pj-develop` には `client.lifecycle.config.k8s.io/mutation: ignore` を付与しています。初回作成は Config Sync が行い、その後 `InitAdmin` が `owner` を任意の管理者名で上書きしても Config Sync が差し戻さないため、`admin` 以外のユーザー名で安全に初期化できます（公開リポジトリに実ユーザー名を記載する必要もありません）。
 
-3. プロジェクト一覧に **Production (GitOps Read-Only)**（内部名 `production`）が表示されていることを確認します。
-4. **Production プロジェクトの RBAC 設定**: 運用用アカウントや追加ユーザーを作成する場合、`production` プロジェクトへ割り当てるロールは必ず読取専用の **`project-view`** に限定してください。UI 層での誤操作を防ぐことに加え、仮に管理者が UI から本番へ変更を試みても、K8s RBAC（`velaux-minimal`）・API サーバー組み込み VAP（`velaux-cluster-boundary`）・Kyverno（`velaux-namespace-boundary`）の 3 層防御が本番（`prod-*`）への書き込みを確実に拒否します。
+3. プロジェクト一覧に **`Develop`**（内部名 `develop`、開発用既定プロジェクト）と **`Production (GitOps Read-Only)`**（内部名 `production`）が表示されていることを確認します。
+4. **Production プロジェクトの 4 層読取専用防御**: 運用用アカウントや追加ユーザーを作成する場合、`production` プロジェクトへ割り当てるロールは必ず読取専用の **`project-view`** に限定してください。さらに本環境では、VelaUX UI/API 層（`waxsd100/velaux` PR #16 による `production` プロジェクト / `prod-*` の編集・デプロイ操作非表示＆書き込み API 拒否）＋ K8s RBAC（`velaux-minimal`）＋ API サーバー組み込み VAP（`velaux-cluster-boundary`）＋ Kyverno（`velaux-namespace-boundary`）の **4 層防御** で本番（`prod-*`）への書き込みを確実に遮断します。
 
 ## 3. Dev アプリの作成・編集（VelaUX GUI）
 
-1. VelaUX で開発用プロジェクト（例: `dev`）を作成し、Delivery Target（Cluster: `local`、Namespace: `dev-<app>` を推奨）および Environment を作成します。
+1. 事前作成済みの **`Develop`** プロジェクト内で、Delivery Target（Cluster: `local`、Namespace: `dev-<app>` を推奨）および Environment を作成します（別チーム等で権限境界を分けたい場合のみ新規プロジェクトを作成）。
    - VelaUX が Target を作成すると、対象 Namespace に自動で `usage.oam.dev/runtime=target` ラベルが付与されます。
    - このラベルにより、Kyverno が以下を自動適用します。
      - `pin-apps-to-apps-pool`: `apps-pool`（Spot）へ配置固定 + 既定 requests（`100m` / `128Mi`）+ `RuntimeDefault` seccomp 注入
@@ -167,7 +154,7 @@ kubectl get componentdefinitions -n vela-system
    kubectl logs -n infra job/vela-promote-manual -f
    ```
 
-2. `infra` Namespace の `vela-promote` が `components/apps/<app>/{base,overlays/production}` を生成し、GitHub へ Pull Request を作成します（`base/application.yaml`、非所有補助リソースがある場合の `base/resources.yaml`、`overlays/production/{namespace,velaux-sync,ingress,hpa,pdb,external-secret,kustomization}.yaml`）。
+2. `infra` Namespace の `vela-promote` が `components/apps/<app>/{base,overlays/production}` を生成し、GitHub へ Pull Request を作成します（生成ファイル一覧は [DEPLOYMENT_FLOW.md](DEPLOYMENT_FLOW.md) の §3.1）。
 3. PR 本文の指示に従って Secret Manager へ `prod-<app>_<secret>-<key>` を登録し、差分をレビューして `main` へマージします。
 4. マージ後、Cloud Build → Artifact Registry (OCI) → Config Sync が `prod-<app>` と、`velaux-store` 内の `ConfigMap/tg-local-prod-<app>`・`ConfigMap/ev-prod-<app>`（`velaux-sync.yaml`）を同期します。
 5. **VelaUX 上での本番可視化（GitOps バイパスゼロ）**: VelaUX の `CR2UX` が `prod-<app>` の `Application` を自動検出し、**Production (GitOps Read-Only)** プロジェクト内で Status・Topology・Pod・Logs・Events を閲覧できます。VelaUX から `prod-*` への書き込みは一切発生せず、本番の変更はすべて Git の PR（または Dev 更新による自動追従 PR）経由で行います。
@@ -187,9 +174,9 @@ API サーバー組み込み VAP `velaux-cluster-boundary` および Kyverno `ve
 
 ## 6. 運用上の注意・アップグレード
 
-- **最小権限 RBAC と 3 層境界**: `velaux-server`（`kubevela-ux`）にはクラスタ全体の Secret 読取権限が無く、`velaux-store` の ConfigMap（JWT 署名鍵・bcrypt ハッシュ格納先）も非管理者の `wax100-cluster-view` から隔離しています。依然として Dev 環境の作成・操作とクラスタ状態閲覧が可能な管理画面であるため、Cloudflare Access（`platform_admin_emails`）と VelaUX 認証の二重保護を維持してください。
-- **許可された Definition 以外が使えない理由**: `vela-application-guard` VAP が `addons/kubevela/base/definitions/` の 48 定義と 1:1 で照合し、`k8s-objects` / `raw` / `ref-objects` / `vela-cli` / `apply-terraform-*` や `app.oam.dev/service-account-name`・`service-account` の `privileges`・他 Namespace `topology` を拒否します。新しい Definition を追加したい場合は `addons/kubevela/base/definitions/` と `addons/kyverno/base/validatingadmissionpolicy-vela-core-boundary.yaml`（および必要なら `components/infrastructure/vela-promote/base/promote.rb`）をセットで PR レビューして追加してください。
-- **イメージのダイジェスト固定**: `oamdev/vela-core:v1.12.0-alpha.3@sha256:...`（`addons/kubevela/base/kustomization.yaml`）および `ghcr.io/waxsd100/velaux:main-ja@sha256:...`（`components/infrastructure/velaux/base/deployment.yaml`、`waxsd100/velaux` の `main` ブランチからビルド）は digest 固定です。アップグレード時はチャート版・イメージタグ・digest を同時に更新し、`cargo make pre-commit` で `op: test` パッチガード・`check-backup-consistency.sh`・`_result.json` 差分を確認してください。
+- **最小権限 RBAC と 4 層境界**: `velaux-server`（`kubevela-ux`）にはクラスタ全体の Secret 読取権限が無く、`velaux-store` の ConfigMap（JWT 署名鍵・bcrypt ハッシュ格納先）も非管理者の `wax100-cluster-view` から隔離しています。依然として Dev 環境の作成・操作とクラスタ状態閲覧が可能な管理画面であるため、Cloudflare Access（`platform_admin_emails`）と VelaUX 認証の二重保護を維持してください。
+- **許可された Definition 以外が使えない理由**: `vela-application-guard` VAP が `addons/kubevela/base/definitions/` の厳選 48 定義（うち Application 対象 43 定義）と 1:1 で照合し、`k8s-objects` / `raw` / `ref-objects` / `vela-cli` / `apply-terraform-*` や `app.oam.dev/service-account-name`・`service-account` の `privileges`・他 Namespace `topology` を拒否します。新しい Definition を追加したい場合は `addons/kubevela/base/definitions/`・`addons/kubevela/base/kustomization.yaml`・`addons/kyverno/base/validatingadmissionpolicy-vela-core-boundary.yaml`・`components/infrastructure/vela-promote/base/scripts/promote.rb` をセットで PR レビューして追加してください（3 点の整合は `hack/check-consistency.rb` が自動検査します）。
+- **イメージのダイジェスト固定**: `oamdev/vela-core:v1.12.0-alpha.3@sha256:...`（`addons/kubevela/base/kustomization.yaml`）および `ghcr.io/waxsd100/velaux:main-ja@sha256:...`（`components/infrastructure/velaux/base/deployment.yaml`、`waxsd100/velaux` の `main` ブランチからビルド）は digest 固定です。アップグレード時はチャート版・イメージタグ・digest を同時に更新し、`cargo make pre-commit` で `op: test` パッチガード・`hack/check-consistency.rb`・`_result.json` 差分を確認してください。
 - **Spot ノード回収時の挙動**: `vela-core` と `velaux-server` は RWO PVC を持たないステートレス Deployment（状態は Kubernetes API / `velaux-store` に保存）のため、Spot 退避時は数十秒で再起動・復旧します。稼働中のアプリ Pod には影響しません。
 - **Kyverno のイメージ書き換え**: `oamdev/vela-core` は Docker Hub 由来のため `docker-hub-cache`、`ghcr.io/waxsd100/velaux` は GHCR 由来のため `ghcr-cache` 経由に書き換わります。
 

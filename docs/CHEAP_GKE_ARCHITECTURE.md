@@ -34,11 +34,11 @@ platform-pool に載る部品は、自分で `nodeSelector: workload-type=platfo
 
 ## 3. KubeVela / VelaUX 本体のコスト特性（外部 DB レス）
 
-| 項目                                 | 内容                                                       | 目安                                                                |
-| :----------------------------------- | :--------------------------------------------------------- | :------------------------------------------------------------------ |
-| VelaUX データストア (`velaux-store`) | Kubernetes API（`velaux-store` Namespace の ConfigMap）    | **外部 DB コスト $0**（Cloud SQL 不要）                             |
-| `vela-core` + `velaux-server`        | `platform-pool`（Spot）上の 2 Deployment                   | requests 合計 **150m CPU / 256Mi memory**（limits 各 500m / 512Mi） |
-| ビルダー用ノードプール               | なし（イメージビルドは GitHub Actions 等の外部 CI で実施） | **常駐ノード費 $0**                                                 |
+| 項目                                 | 内容                                                                                             | 目安                                                                |
+| :----------------------------------- | :----------------------------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| VelaUX データストア (`velaux-store`) | Kubernetes API（`velaux-store` Namespace の ConfigMap）                                          | **外部 DB コスト $0**（Cloud SQL 不要）                             |
+| `vela-core` + `velaux-server`        | `platform-pool`（Spot）上の 2 Deployment                                                         | requests 合計 **150m CPU / 256Mi memory**（limits 各 500m / 512Mi） |
+| ビルダー用ノードプール               | なし（イメージビルドは GCP 完結の Cloud Build〔`terraform/app-builds.tf`〕または外部 CI で実施） | **常駐ノード費 $0**                                                 |
 
 VelaUX は `--datastore-type=kubeapi` で動作し、プロジェクト・ターゲット・ユーザー等の管理データを `velaux-store` Namespace の ConfigMap として保持するため、**外部のマネージド PostgreSQL（Cloud SQL）にかかる月額固定費がゼロ**になります。さらにクラスタ内に特権ビルダー用のノードプールも持たないため、プラットフォーム全体が `platform-pool` の `e2-custom-2-4096` Spot 1 台に余裕をもって収まります。
 
@@ -54,8 +54,8 @@ VelaUX は `--datastore-type=kubeapi` で動作し、プロジェクト・ター
 
 - **`system-pool` の通常 VM 1 台**: e2-medium × 1（`system_pool_machine_type`）。ここを Spot にするとクラスタの安定性と引き換えになります。e2-small は GKE の部品だけで上限の 3 台に張り付き、メモリが足りなかったため使えません。台数と機種を変えないなら、確約利用割引（1 年）でさらに約 37% 下げられます。
 - **Cloud NAT**: プライベートクラスタからの外部通信に必要。
-- **Artifact Registry のストレージ**: OCI マニフェストとリモートキャッシュの実体分。
-- **dev と本番の二重稼働**: 昇格したアプリは `dev-<app>`（VelaUX 管理）と `prod-<app>`（Config Sync 管理）の両方で動きます。dev が不要になったら VelaUX から削除し、Namespace を `kubectl delete ns <dev の Namespace>` で削除してください。
+- **Artifact Registry のストレージ**: OCI マニフェスト、アプリイメージ（`apps` リポジトリ）、リモートキャッシュの実体分。
+- **dev と本番の二重稼働**: 昇格したアプリは `dev-<app>`（VelaUX 管理）と `prod-<app>`（Config Sync 管理）の両方で動かせます。dev が不要なら未昇格 Namespace は VelaUX UI から直接削除でき、昇格済み（`wax100.io/promote=true`）も管理者コンテキストから `kubectl delete ns <dev の Namespace>` で削除可能です（`app_build_triggers.<app>.prod_deploy_components` を使えば dev を止めたまま本番イメージを自動更新できます）。
 
 ## 6. コストを見張る仕組み
 

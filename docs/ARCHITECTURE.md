@@ -95,36 +95,36 @@ graph TD
 
 上げるときはここを見てください。`_result.json` の差分にレンダリング結果が現れます。
 
-| 対象                                           | バージョン                                      | 置き場所                                                           |
-| :--------------------------------------------- | :---------------------------------------------- | :----------------------------------------------------------------- |
-| Config Sync                                    | 1.25.0                                          | `terraform/gitops.tf`                                              |
-| KubeVela (`vela-core`) チャート                | 1.12.0-alpha.3 + digest 固定                    | `addons/kubevela/base`                                             |
-| VelaUX イメージ                                | main-ja + digest 固定（`waxsd100/velaux@main`） | `components/infrastructure/velaux/base/deployment.yaml`            |
-| 共通ユーティリティ (`ruby` / `alpine/kubectl`) | `3.4.13-bookworm` / `1.35.4` + digest 固定      | `backup`・`vela-promote` の 2 か所で共通固定                       |
-| cloudflared                                    | 2026.9.1 + digest 固定                          | `components/infrastructure/cloudflared/base/cloudflared.yaml`      |
-| pgvector / pglayers-full（PG 18 拡張 19 種用） | 0.8.7-pg18-trixie / 18 + digest 固定            | `addons/kyverno/base/configmap-postgres-extensions.yaml`           |
-| alpine/socat（中継 Pod）                       | 1.8.1.3 + digest 固定                           | `hack/dev-port-forward.sh`                                         |
-| ingress-nginx チャート                         | 4.15.1                                          | `components/infrastructure/nginx-ingress/base`                     |
-| Kyverno チャート                               | 3.9.1                                           | `addons/kyverno/base`                                              |
-| External Secrets チャート                      | 2.10.0                                          | `addons/external-secrets/base`                                     |
-| Reloader チャート                              | 2.2.17                                          | `addons/reloader/base`                                             |
-| Headlamp チャート                              | 0.45.0                                          | `addons/headlamp/base`                                             |
-| restic / rest-server                           | 0.19.1 / 0.14.0 + digest 固定                   | `components/infrastructure/backup/base` の `images`（ここだけ）    |
-| Backrest                                       | v1.14.1 + digest 固定                           | 同上                                                               |
-| kustomize / helm                               | 5.8.1 / 4.3.0                                   | `cloudbuild.yaml`（GitHub Actions も同版に固定）                   |
-| kubeconform / yq                               | 0.8.0 / 4.53.6                                  | `.github/workflows/ci.yml` / `hydrate.yml` / `cloudbuild.yaml`     |
-| cargo-make / Prettier                          | 0.37.24 / 3.10.1                                | `.github/workflows/ci.yml` / `hydrate.yml` / `format-and-lint.yml` |
-| Terraform（CI 検証）                           | 1.11.4                                          | `.github/workflows/ci.yml`                                         |
-| Terraform プロバイダ                           | google 8.x / cloudflare 5.x / random 3.9.x      | `terraform/providers.tf`                                           |
+| 対象                                           | バージョン                                      | 置き場所                                                             |
+| :--------------------------------------------- | :---------------------------------------------- | :------------------------------------------------------------------- |
+| Config Sync                                    | 1.25.0                                          | `terraform/gitops.tf`                                                |
+| KubeVela (`vela-core`) チャート                | 1.12.0-alpha.3 + digest 固定                    | `addons/kubevela/base`                                               |
+| VelaUX イメージ                                | main-ja + digest 固定（`waxsd100/velaux@main`） | `components/infrastructure/velaux/base/deployment.yaml`              |
+| 共通ユーティリティ (`ruby` / `alpine/kubectl`) | `3.4.13-bookworm` / `1.35.4` + digest 固定      | `backup`・`vela-promote` の 2 か所で共通固定                         |
+| cloudflared                                    | 2026.9.1 + digest 固定                          | `components/infrastructure/cloudflared/base/cloudflared.yaml`        |
+| pgvector / pglayers-full（PG 18 拡張 19 種用） | 0.8.7-pg18-trixie / 18 + digest 固定            | `addons/kyverno/base/configmap-postgres-extensions.yaml`             |
+| alpine/socat（中継 Pod）                       | 1.8.1.3 + digest 固定                           | `hack/dev-port-forward.sh` / `dev-port-forward.ps1`                  |
+| ingress-nginx チャート                         | 4.15.1                                          | `components/infrastructure/nginx-ingress/base`                       |
+| Kyverno チャート                               | 3.9.1                                           | `addons/kyverno/base`                                                |
+| External Secrets チャート                      | 2.10.0                                          | `addons/external-secrets/base`                                       |
+| Reloader チャート                              | 2.2.17                                          | `addons/reloader/base`                                               |
+| Headlamp チャート                              | 0.45.0                                          | `addons/headlamp/base`                                               |
+| restic / rest-server                           | 0.19.1 / 0.14.0 + digest 固定                   | `components/infrastructure/backup/base` の `images`（ここだけ）      |
+| Backrest                                       | v1.14.1 + digest 固定                           | 同上                                                                 |
+| kustomize / helm                               | 5.8.1 / 4.3.0                                   | `cloudbuild.yaml`（`.github/actions/setup-gitops-tools` も同版固定） |
+| kubeconform / yq                               | 0.8.0 / 4.53.6                                  | `.github/actions/setup-gitops-tools` / `cloudbuild.yaml`             |
+| cargo-make / Prettier                          | 0.37.24 / 3.10.1                                | `.github/actions/setup-gitops-tools` / `format-and-lint.yml`         |
+| Terraform（CI 検証）                           | 1.11.4                                          | `.github/actions/setup-gitops-tools`                                 |
+| Terraform プロバイダ                           | google 8.x / cloudflare 5.x / random 3.9.x      | `terraform/providers.tf`                                             |
 
-**プラットフォーム上の全コンテナイメージ（KubeVela・VelaUX・共通ユーティリティ・Kyverno・External Secrets・Reloader・Headlamp・ingress-nginx・cloudflared・バックアップ基盤・pgvector・socat）は digest で固定しています。** 各 `kustomization.yaml` の `images` 等で `<タグ>@sha256:<digest>` と書いています（タグは上流で付け替えられるため）。共通ユーティリティ（`ruby` と `alpine/kubectl`）は `backup` と `vela-promote` の **2 か所**（描画済み CronJob 5 本）で一致させ、digest 欠落・タグずれ・食い違いは `hack/check-backup-consistency.sh` が一括検出します。
+**プラットフォーム上の全コンテナイメージ（KubeVela・VelaUX・共通ユーティリティ・Kyverno・External Secrets・Reloader・Headlamp・ingress-nginx・cloudflared・バックアップ基盤・pgvector・socat）は digest で固定しています。** 各 `kustomization.yaml` の `images` 等で `<タグ>@sha256:<digest>` と書いています（タグは上流で付け替えられるため）。共通ユーティリティ（`ruby` と `alpine/kubectl`）は `backup` と `vela-promote` の **2 か所**（描画済み CronJob 5 本）で一致させ、digest 欠落・タグずれ・食い違いは `hack/check-consistency.rb`（ラッパー `hack/check-backup-consistency.sh`）が一括検出します。
 
 **External Secrets は 2.x で API が `external-secrets.io/v1` になりました。** `v1beta1` は
 CRD に残っていますが `served: false` です。昇格ジョブが生成する ExternalSecret も
 `v1` を出力します。
 
 **kustomize は 5.8.0 から、helm が生成したリソースに top-level の `namespace:` トランスフォーマが
-効かなくなり、また top-level の `namespace:` はクラスタスコープの CRD / Webhook にも `metadata.namespace` を付けて Config Sync の `KNV1052` を引き起こします。** `addons/kubevela/base`・`components/infrastructure/velaux/base`・`addons/reloader/base` 等では top-level `namespace:` を置かず、`helmCharts[].namespace` と各マニフェストへの明示的な `metadata.namespace` を使い、さらに `hack/check-backup-consistency.sh` で全 19 kustomization のクラスタスコープリソースを検査しています。
+効かなくなり、また top-level の `namespace:` はクラスタスコープの CRD / Webhook にも `metadata.namespace` を付けて Config Sync の `KNV1052` を引き起こします。** `addons/kubevela/base`・`components/infrastructure/velaux/base`・`addons/reloader/base`・`addons/external-secrets/base` 等では top-level `namespace:` を置かず、`helmCharts[].namespace` と各マニフェストへの明示的な `metadata.namespace` を使い、さらに `hack/check-consistency.rb` で全 20 kustomization のクラスタスコープリソースを検査しています。
 
 ## 3. リポジトリ構造
 
@@ -132,9 +132,9 @@ CRD に残っていますが `served: false` です。昇格ジョブが生成�
 addons/                      クラスタ全体に効くシステムコンポーネント
 ├── external-secrets/        base + cluster-resources (ClusterSecretStore)
 ├── kubevela/                base + config-templates (vela-core 1.12.0-alpha.3 + 厳選 48 定義 + ConfigTemplate + 最小権限 RBAC + Webhook/Egress NetworkPolicy)
-├── kyverno/                 base (レジストリ書き換え / アプリ振り分け / 境界 / ホスト隔離の ClusterPolicy と 6 VAP)
+├── kyverno/                 base (レジストリ書き換え / アプリ振り分け / 境界 / ホスト隔離の ClusterPolicy・DeletingPolicy と 6 ファイル・7 VAP)
 ├── reloader/                base (infra の Secret 更新時の自動 rollout restart)
-└── headlamp/                base (ダッシュボード。dashboard.wax100.io、Access 保護。操作できるのはアプリ Namespace とバックアップ CronJob の実行・一時停止だけ)
+└── headlamp/                base (ダッシュボード。dashboard.wax100.io、Access 保護。headlamp-user-admin で全環境操作可、RBAC/Admission・バックアップ基盤改ざんは VAP/Kyverno で遮断)
 
 components/apps/             本番アプリ (昇格 PR が追記する)
 └── kustomization.yaml       昇格済みアプリの一覧
@@ -142,35 +142,36 @@ components/apps/             本番アプリ (昇格 PR が追記する)
 components/infrastructure/   プラットフォーム・ミドルウェア
 ├── backup/                  DB ダンプ・dev アプリ定義・velaux-store・本番 PVC を毎日 restic で送る一式（docs/BACKUP.md）
 ├── cloudflared/             base (system-pool / 1 本)
-├── dev-access/              dev の DB 等への port-forward 用中継 Namespace・RBAC・NetworkPolicy（hack/dev-port-forward.sh）
+├── dev-access/              dev の DB 等への port-forward 用中継 Namespace・RBAC・NetworkPolicy（docs/KUBEVELA_SETUP.md §7）
 ├── namespaces/              複数コンポーネントが相乗りする Namespace (infra)
 ├── nginx-ingress/           base (ClusterIP。cloudflared からの唯一の入口 / system-pool / 1 本)
-├── vela-promote/            base (Namespace infra で動く昇格 CronJob。dev → 本番 PR 生成 + velaux-sync.yaml)
-├── velaux/                  base + overlays/production (VelaUX main-ja + velaux-store + pj-production + pj-develop + 8 VelaQL ビュー + 12 ビルトインレポート + 14 UI スキーマ)
+├── vela-promote/            base (Namespace infra で動く昇格 CronJob。scripts/ に分離した Bash/Ruby 群で dev → 本番 PR 生成 + velaux-sync.yaml)
+├── velaux/                  base (VelaUX main-ja + velaux-store + pj-production + pj-develop + 8 VelaQL ビュー + 12 ビルトインレポート + 14 UI スキーマ)
 └── vpa-recommendations/     プラットフォーム部品の requests 見直し用 VPA（updateMode: Off）
 
 clusters/platform/           Config Sync が同期する単位。Cloud Build が OCI 化する
 bootstrap/                   人が 1 回だけ kubectl apply するもの (RootSync)
-terraform/                   GKE / ノードプール / VPC / Secret Manager / restic 用バケット / Cloudflare / Config Sync / 監視アラート
+hack/                        整合性検証 (check-consistency.rb / check-backup-consistency.sh)、Cloud Build main 先端検証、port-forward、kubectl コンテキスト
+terraform/                   GKE / ノードプール / VPC / Secret Manager / restic 用バケット / Cloudflare / Config Sync / アプリビルド / 監視アラート
 docs/                        本ドキュメント群
 ```
 
-各コンポーネントは `base/`（環境非依存）と `overlays/<env>/`（環境差分）に分かれます。単一クラスタ構成のため現在の overlay は `production` のみです。
+各コンポーネントは `base/`（環境非依存）を基本とし、本番固有差分が必要なもの（`components/apps/<app>/` 等）のみ `overlays/production/` を持ちます。
 
 ## 4. ノードプール設計
 
-| プール          | 種別        | マシン                                           | スケール | taint                                                                  | 用途                                                                                                                |
-| :-------------- | :---------- | :----------------------------------------------- | :------- | :--------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
-| `system-pool`   | **通常 VM** | e2-medium（`system_pool_machine_type`）          | 1〜3     | なし                                                                   | kube-system、**cloudflared ×1、ingress-nginx ×1**                                                                   |
-| `platform-pool` | Spot        | e2-custom-2-4096（`platform_pool_machine_type`） | 1〜3     | `gke-spot:NoSchedule`                                                  | KubeVela / VelaUX, **Config Sync**, Kyverno, ESO, Reloader, Headlamp, Backrest, rest-server, 昇格・バックアップ Job |
-| `apps-pool`     | Spot        | e2-medium（可変）                                | 0〜3     | `gke-spot:NoSchedule` + GKE Sandbox の `sandbox.gke.io/runtime=gvisor` | KubeVela がデプロイするアプリ（dev と本番）                                                                         |
+| プール          | 種別        | マシン                                           | スケール                          | taint                                                                  | 用途                                                                                                                |
+| :-------------- | :---------- | :----------------------------------------------- | :-------------------------------- | :--------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
+| `system-pool`   | **通常 VM** | e2-medium（`system_pool_machine_type`）          | 1〜3                              | なし                                                                   | kube-system、**cloudflared ×1、ingress-nginx ×1**                                                                   |
+| `platform-pool` | Spot        | e2-custom-2-4096（`platform_pool_machine_type`） | 1〜3（`platform_pool_max_nodes`） | `gke-spot:NoSchedule`                                                  | KubeVela / VelaUX, **Config Sync**, Kyverno, ESO, Reloader, Headlamp, Backrest, rest-server, 昇格・バックアップ Job |
+| `apps-pool`     | Spot        | e2-medium（`apps_pool_machine_type`）            | 0〜3（`apps_pool_max_nodes`）     | `gke-spot:NoSchedule` + GKE Sandbox の `sandbox.gke.io/runtime=gvisor` | KubeVela がデプロイするアプリ（dev と本番）、`dev-access` 中継 Pod                                                  |
 
 ### プールの役割分け
 
 - **system** — ネットワークを動かすのに最低限必要で、**停止を許容できない**もの。外からの唯一の入口である cloudflared と ingress-nginx もここに 1 本ずつ置く。Spot に置くと回収 1 回でアプリも VelaUX UI も外から見えなくなるため。必須の anti-affinity と PDB は外し、平常時は 1 台に収める（ノード更新時はサージ更新で新しいノードが先に立ってから移る）。ingress-nginx にはリソース上限を付け、インターネットからの負荷が同じノードの GKE のシステム Pod を圧迫しないようにしている。クラスタ内の名前解決は Cloud DNS for GKE に任せ、kube-dns は 0 本にしている（kube-dns は CPU 540m を要求し、e2-medium の system-pool が増えて減らなくなるため。確認手順は [GKE_SETUP_GUIDE.md](GKE_SETUP_GUIDE.md) の 8.10）
 - **platform** — メトリクスや GitOps、KubeVela / VelaUX など、止まっても数分で戻れば済むもの。**Config Sync もここ**。GKE が入れる Config Sync の Pod は nodeSelector も toleration も持たず、そのままだと taint の無い system-pool に載るため、Kyverno（`pin-config-sync-to-platform-pool`、`failurePolicy: Ignore`、`autogen-controllers: none`）が Pod の作成時に platform-pool 行きを注入する。Kyverno が居ない間（クラスタ作成直後など）は注入されず system-pool に載るので、Config Sync が Kyverno に依存して起動できなくなることはない。Google の公式手順は同じことを MutatingAdmissionPolicy（Kubernetes 1.36 以上）で行うもので、STABLE チャンネルに 1.36 が来たら置き換える
 - **入口の優先度** — cloudflared と ingress-nginx には PriorityClass `platform-ingress`（1000000）を付けている。既定の 0 のままだと、system-pool のメモリが足りなくなったとき真っ先に追い出される。GKE の system-cluster-critical（2000000000）よりは下にして、GKE のシステム Pod は押しのけない。アプリの Pod が `priorityClassName` を指定すると、本番の Pod を追い出せるため Kyverno の `restrict-app-host-access` が拒否する
-- **apps** — KubeVela が動かすアプリ（dev と本番）。dev と本番はノードを分けず、Namespace・通信・kubectl のコンテキストで分け、dev は gVisor（GKE Sandbox）で動かす。ノードを分ける（費用が増える）代わりに、dev のコンテナとノードの間にもう 1 段のカーネルを挟む
+- **apps** — KubeVela が動かすアプリ（dev と本番）および `dev-access` 中継 Pod。dev と本番はノードを分けず、Namespace・通信・kubectl のコンテキストで分け、dev は gVisor（GKE Sandbox）で動かす。ノードを分ける（費用が増える）代わりに、dev のコンテナとノードの間にもう 1 段のカーネルを挟む
 
 **Kyverno が止まっても入口は止まらない。** イメージ書き換えのポリシー（`artifact-registry-mirror`）はほぼ全 Pod にかかるが、`failurePolicy: Ignore` にしてある。書き換えはレート制限を避けるための最適化で、セキュリティ上の統制ではないため。Kyverno が落ちている間は上流から直接取得する。`Fail` のポリシー（apps への固定、dev の gVisor 隔離、ホスト到達の拒否、VelaUX / `vela-core` の境界）には `webhookConfiguration.matchConditions` を付けている。Kyverno の Webhook は既定で `kube-system` と `kyverno` 以外の**全 Namespace**で呼ばれ、ポリシーの `exclude` は Kyverno の中でしか効かないため、これが無いと Kyverno が落ちている間は `infra`（入口）や `vela-system`・Config Sync の Pod まで作れなくなる。`matchConditions` があると Kyverno はポリシー専用の Webhook を作り、条件は API サーバーが評価するので、Kyverno が落ちていても対象外の Namespace は素通しになる（Kyverno v1.19 のソースで確認）。結果として、Kyverno が止まっている間は、`failurePolicy: Ignore` と書いた 2 つ（`artifact-registry-mirror` と `pin-config-sync-to-platform-pool`）以外のポリシーが対象にする作成・更新が拒否される。`failurePolicy` を書いていないポリシーは既定の `Fail` で動く。拒否されるのは、アプリの Pod の新規作成、Ingress や PVC の作成・更新、バックアップ Job の作成、DB の Pod への exec、ExternalSecret・SecretStore・PushSecret の作成・更新（`infra` 以外）などで、どのポリシーがどの Namespace を対象にするかは各 ClusterPolicy の `matchConditions` で決まる。既に動いている Pod は止まらない。
 
@@ -193,12 +194,12 @@ Spot の回収でプールが入れ替わるたびにノードが増える一方
 
 KubeVela（`Application`）が生成する Pod は nodeSelector も toleration も持ちません。そのままでは taint のない `system-pool` に載ってしまい、GKE のシステムコンポーネントとアプリが同居します。逆に `apps-pool` を Spot の taint で保護すると、今度はアプリがどこにも載らなくなります。
 
-そこで **Kyverno の ClusterPolicy `pin-apps-to-apps-pool`** が、アプリ用 Namespace の Pod に Admission 時点で次を注入します。
+そこで **Kyverno の ClusterPolicy `pin-apps-to-apps-pool`**（`failurePolicy: Fail`）が、アプリ用 Namespace の Pod に Admission 時点で次を注入します。
 
 - `nodeSelector: workload-type=app`。**上書き**で、アプリ側の指定は尊重しない（尊重すると、アプリが `workload-type: system` と書くだけで taint の無い system-pool に載れてしまうため）
 - `cloud.google.com/gke-spot`・GKE Sandbox・Kubernetes 標準の 300 秒 `NoExecute` の toleration
 
-結果として、アプリ（dev も本番も）は **Spot の `apps-pool` にのみ載り、`system-pool` と `platform-pool` からは締め出されます**。除外対象は GKE のシステム Namespace（`kube-system`, `gke-*`, `gmp-*` など）、Config Sync の Namespace、本リポジトリが管理する `vela-system` / `velaux-store` / `infra` / `external-secrets` / `kyverno` / `reloader` / `headlamp` / `dev-access` です。
+結果として、アプリ（dev も本番も）および `dev-access` の中継 Pod は **Spot の `apps-pool` にのみ載り、`system-pool` と `platform-pool` からは締め出されます**（`dev-access` は `run-dev-in-gvisor` のみから除外し、gVisor なしで `apps-pool` 上に動かします）。`pin-apps-to-apps-pool` の除外対象は GKE のシステム Namespace（`kube-system`, `gke-*`, `gmp-*` など）、Config Sync の Namespace、本リポジトリが管理する `vela-system` / `velaux-store` / `infra` / `external-secrets` / `kyverno` / `reloader` / `headlamp` です。
 
 **Node Auto-Provisioning は無効化**しています（`cluster_autoscaling.enabled = false`）。有効のままだと、既存プールに収まらない Pod のために GKE が Spot ではない独自のノードプールを作りうるためです。
 
@@ -209,20 +210,23 @@ KubeVela（`Application`）が生成する Pod は nodeSelector も toleration �
    → ingress-nginx (ClusterIP) → Ingress のホスト一致 → アプリの Service
 ```
 
-Cloudflare 側は**トンネル本体からルーティング・DNS まで Terraform が宣言**します
-（`cloudflare-tunnel.tf`）。ダッシュボードでの手作業はありません。
-ルーティングの実体は次のルールだけです。
+Cloudflare 側は**トンネル本体からルーティング・Access・DNS まで Terraform が宣言**します
+（`terraform/cloudflare-tunnel.tf`・`terraform/cloudflare-access.tf`）。ダッシュボードでの手作業はありません。
+ルーティングの正規定義は次のルールです（上から順に評価されます）。
 
-| hostname              | 転送先        |
-| :-------------------- | :------------ |
-| `vela.wax100.io`      | VelaUX UI     |
-| `dashboard.wax100.io` | Headlamp      |
-| `backup.wax100.io`    | Backrest      |
-| `*.wax100.io`         | ingress-nginx |
-| （その他）            | 404           |
+| hostname / path                                                    | 転送先                                                       | アクセス制御                                                                                             |
+| :----------------------------------------------------------------- | :----------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
+| `vela.wax100.io/api/v1/webhook/*`                                  | `http://velaux-server.vela-system.svc.cluster.local:8000`    | Cloudflare Access（Cloud Build 専用 Service Token）+ `origin_request.access` JWT 検証                    |
+| `vela.wax100.io`                                                   | `http://velaux-server.vela-system.svc.cluster.local:8000`    | Cloudflare Access（`platform_admin_emails`）+ `origin_request.access` JWT 検証                           |
+| `dashboard.wax100.io`                                              | `http://headlamp.headlamp.svc.cluster.local:80`              | 同上                                                                                                     |
+| `backup.wax100.io`                                                 | `http://backrest.infra.svc.cluster.local:9898`               | 同上                                                                                                     |
+| `access_protected_apps` の `bypass_paths`（例: `/youtube/websub`） | `http://ingress-nginx-controller.infra.svc.cluster.local:80` | Cloudflare Access Bypass（指定パスのみエッジ・`cloudflared` とも JWT 検証なし。外部 Webhook 受信等向け） |
+| `access_protected_apps` の `<app>.wax100.io`（+ `dev-<app>`）      | `http://ingress-nginx-controller.infra.svc.cluster.local:80` | Cloudflare Access（`allowed_emails` または `platform_admin_emails`）+ `origin_request.access` JWT 検証   |
+| `*.wax100.io`                                                      | `http://ingress-nginx-controller.infra.svc.cluster.local:80` | アプリ次第                                                                                               |
+| （その他）                                                         | `http_status:404`                                            | なし                                                                                                     |
 
-管理画面の 3 ルール（`vela.wax100.io`・`dashboard.wax100.io`・`backup.wax100.io`）にはすべて Cloudflare Access（`cloudflare-access.tf`）と cloudflared 側の JWT 検証（`origin_request.access`）が掛かり、`platform_admin_emails` や `cloudflare_access_team_name` が空のままではルーティングも DNS も `terraform apply` の precondition で止まります。
-DNS もワイルドカード CNAME 1 件と管理画面の CNAME を Terraform が作ります。したがって**アプリを 1 つ増やすときに Cloudflare 側でやることは何もありません** — `Ingress` リソースが Git に入るだけで `https://<app>.wax100.io` が生えます。昇格ジョブは dev に Ingress / gateway トレイトがあるか、Namespace に `wax100.io/public=true` ラベルが付いている場合だけ本番用の Ingress を自動生成します（内部ワーカーや BOT の意図しない外部公開を防ぐため）。
+管理画面の 3 ルール（`vela.wax100.io`・`dashboard.wax100.io`・`backup.wax100.io`）にはすべて Cloudflare Access（`cloudflare-access.tf`）と cloudflared 側の JWT 検証（`origin_request.access`）が掛かり、`platform_admin_emails` や `cloudflare_access_team_name` が空のままではルーティングも DNS も `terraform apply` の precondition で止まります。管理ダッシュボード等をアプリ側で公開する場合も `var.access_protected_apps` へ追加するだけで同様に保護できます（ホスト名重複・予約名衝突は `precondition` で拒否）。
+DNS もワイルドカード CNAME 1 件と管理画面の CNAME 3 件を Terraform が作ります。したがって**通常のアプリを 1 つ増やすときに Cloudflare 側でやることは何もありません** — `Ingress` リソースが Git に入るだけで `https://<app>.wax100.io` が生えます。昇格ジョブは dev に Ingress / gateway トレイトがあるか、Namespace に `wax100.io/public=true` ラベルが付いている場合だけ本番用の Ingress を自動生成します（内部ワーカーや BOT の意図しない外部公開を防ぐため）。
 
 ロードバランサは作らないため、この経路に固定費は発生しません。ingress-nginx は ClusterIP で、外部 IP も持ちません。
 
@@ -253,15 +257,15 @@ Docker Hub 等のレート制限を回避し、イメージ取得を高速化す
 
 ## 7. セキュリティ上の論点
 
-- **VelaUX と KubeVela の 2 段境界（RBAC + VAP + Kyverno）**:
-  - `kubevela-ux`（`velaux-server`）: `cluster-admin` は付与せず、クラスタ全体の Secret 読取権限も持ちません（`velaux-minimal` + `velaux-store-datastore` + `velaux-vela-system` + Dev Namespace 限定の `velaux-dev-secrets`）。`kubevela:writer` / `kubevela:writer:application` / `kubevela:writer:binding` を宣言的に事前作成して `ClusterRoleBinding` の書き込み権限を除去し、API サーバー組み込み VAP **`velaux-cluster-boundary`**（6 つの運用例外のみ許可・Dev Namespace 制約・`RoleBinding` の 4 不変条件で `bind` 自己昇格を遮断・特権 26 API グループ / Secret / NetworkPolicy / CONNECT を禁止）と Kyverno **`velaux-namespace-boundary`** で 2 段防御します。VelaUX UI へのアクセス制御（`terraform/cloudflare-access.tf` の `platform_admin_emails` + VelaUX 認証）と併せて多層防御しています。
-  - `kubevela-vela-core`（コントローラ）: 上流チャートの `cluster-admin` バインディングを `op: test` ガード付きパッチで最小権限 `kubevela-vela-core:manager` に置換し、API サーバー組み込み VAP **`vela-core-cluster-boundary`**（基盤 Namespace・`velaux-store`・RBAC・VAP・Kyverno・ESO・NetworkPolicy・DaemonSet・CRD・Node・PV・CONNECT の書き込み禁止）と **`vela-application-guard`**（主体非依存で `addons/kubevela/base/definitions/` の厳選 48 定義と 1:1 照合し、`k8s-objects`/`raw`/`ref-objects`/`vela-cli`/`apply-terraform-*`・`app.oam.dev/{service-account-name,username,group}`・`externalRevision`・`service-account` の `privileges`・他 Namespace `topology`・`inputs[]` 注入・Unicode / 大文字小文字回避キーを厳格拒否）と Kyverno **`vela-core-namespace-boundary`** で保護します。同梱の VelaQL ビュー（`components/infrastructure/velaux/base/views.yaml`）も 3 ビューをハードニングし、1 ビューを空スタブ化しています。
+- **VelaUX と KubeVela の多層境界（UI/API + RBAC + VAP + Kyverno）**:
+  - `kubevela-ux`（`velaux-server`）: `cluster-admin` は付与せず、クラスタ全体の Secret 読取権限も持ちません（`velaux-minimal` + `velaux-store-datastore` + `velaux-vela-system` + Dev Namespace 限定の `velaux-dev-secrets`）。本番（`production` プロジェクト / `prod-*`）に対しては VelaUX 自身の UI/API 層（`waxsd100/velaux` PR #16 による編集操作非表示・書き込み API 拒否）に加え、`kubevela:writer*` を宣言的に事前作成して `ClusterRoleBinding` 書き込み権限を除去し、API サーバー組み込み VAP **`velaux-cluster-boundary`**（6 つの運用例外のみ許可・Dev Namespace 制約・`RoleBinding` の 4 不変条件で `bind` 自己昇格を遮断・特権 26 API グループ / Secret / NetworkPolicy / CONNECT を禁止）と Kyverno **`velaux-namespace-boundary`** の **4 層防御** で保護します。VelaUX UI へのアクセス制御（`terraform/cloudflare-access.tf` の `platform_admin_emails` + VelaUX 認証）と併せて多層防御しています。
+  - `kubevela-vela-core`（コントローラ）: 上流チャートの `cluster-admin` バインディングを `op: test` ガード付きパッチで最小権限 `kubevela-vela-core:manager` に置換し、API サーバー組み込み VAP **`vela-core-cluster-boundary`**（基盤 Namespace・`velaux-store`・RBAC・VAP・Kyverno・ESO・NetworkPolicy・DaemonSet・CRD・Node・PV・CONNECT の書き込み禁止）と **`vela-application-guard`**（主体非依存で `addons/kubevela/base/definitions/` の厳選 48 定義のうち Application 対象 43 定義と 1:1 照合し、`k8s-objects`/`raw`/`ref-objects`/`vela-cli`/`apply-terraform-*`・`app.oam.dev/{service-account-name,username,group}`・`externalRevision`・`service-account` の `privileges`・他 Namespace `topology`・`inputs[]` 注入・Unicode / 大文字小文字回避キーを厳格拒否）と Kyverno **`vela-core-namespace-boundary`** で保護します。同梱の VelaQL ビュー（`components/infrastructure/velaux/base/views.yaml`）も 3 ビューをハードニングし、1 ビューを空スタブ化しています。
 - **`velaux-store` の Secret 相当隔離と Headlamp 管理者権限**: `velaux-store` Namespace の ConfigMap には VelaUX の JWT 署名鍵（`sysi-*`）やユーザーの bcrypt ハッシュ（`usr-*`）が格納されるため、`wax100-dev`・`wax100-prod` から標準の `ClusterRole/view` を撤去し、`configmaps` と `secrets` を除外した `wax100-cluster-view` とアプリ Namespace 限定の `wax100-app-cm-view` に分離しています（`velaux-store` 自体は PSS `enforce: restricted` + `velaux-store-deny-all` NetworkPolicy で全通信遮断）。一方、管理者専用の Headlamp（`dashboard.wax100.io`、Pod 自身の SA は無権限）のログイン用 SA `headlamp-user` には `ClusterRole/headlamp-user-admin` で Namespace 削除・Secret 閲覧編集・Pod exec・本番/基盤ワークロード操作を含むクラスタ全体の操作権限を付与しつつ、RBAC/Admission 変更と `serviceaccounts/token` は付与せず、VAP `headlamp-backup-boundary` と Kyverno `headlamp-backup-ops` でバックアップ基盤の改ざんと制御プレーン SA 奪取のみを遮断しています。
 - **主体非依存のストレージ・ネットワーク・exec・昇格・バックアップ境界（API サーバー組み込み VAP）**:
   - `app-storage-network-boundary`（`addons/kyverno/base/validatingadmissionpolicy-app-storage-network-boundary.yaml`）: プラットフォーム系以外の全 Namespace で、危険なボリューム（`hostPath`〔例外なし〕・`gcePersistentDisk`・`csi`・`nfs`・`local`・`flexVolume`・不正 `ephemeral`）、`storageClassName: manual` / `volumeName` / `dataSource` を含む PVC と `StatefulSet.volumeClaimTemplates[]`、`type: ExternalName` / `externalIPs` の Service、手動 `Endpoints` / `EndpointSlice` を主体非依存で一律拒否します（`kubevela-vela-core` もアプリ Namespace では対象）。
-  - `db-backup-exec-boundary`（`addons/kyverno/base/validatingadmissionpolicy-db-backup-exec-boundary.yaml`）: `system:serviceaccount:infra:db-backup` の `pods/exec` を、プラットフォーム系 Namespace 以外（`kube-*`・`infra`・`vela-system`・`velaux-store`・`kyverno` 等への exec 禁止）かつ空コンテナ名なしに API サーバー側で強制します（Kyverno の `db-backup-exec-scope` と 2 段防御）。
+  - `db-backup-exec-boundary`（`addons/kyverno/base/validatingadmissionpolicy-db-backup-exec-boundary.yaml`）: `system:serviceaccount:infra:db-backup` によるシステム・基盤 Namespace（`default`・`prod`・`kube-*`・`gke-*`・`gmp-*`・`config-management-*`・`infra`・`vela-system`・`velaux-store`・`kyverno` 等）への `pods/exec` を API サーバー側で無条件拒否します（DB コンテナ限定および空コンテナ名拒否は Kyverno の `db-backup-exec-scope` が担当し、2 段で防御）。
   - `vela-promote-boundary`（`addons/kyverno/base/validatingadmissionpolicy-vela-promote-boundary.yaml`）: `system:serviceaccount:infra:vela-promote` の Namespace patch を Dev Namespace の `wax100.io/promote` ラベルのみに限定します。
-  - `headlamp-backup-boundary`（`addons/kyverno/base/validatingadmissionpolicy-headlamp-backup-boundary.yaml`）: `system:serviceaccount:headlamp:headlamp-user` に対し、基盤システム Namespace 自体の削除・制御プレーン SA 奪取・`infra` のバックアップ基盤（`rest-server` / `backup-watchdog` / `restic-*`）改ざんだけを拒否し、それ以外の全管理操作を開放します。
+  - `headlamp-backup-boundary`（`addons/kyverno/base/validatingadmissionpolicy-headlamp-backup-boundary.yaml`）: `system:serviceaccount:headlamp:headlamp-user` に対し、基盤システム Namespace 自体の削除・制御プレーン SA 奪取・`infra` のバックアップ基盤（`rest-server` / `backup-watchdog` / `restic-*` / `pvcb-*`）改ざんだけを拒否し、それ以外の全管理操作を開放します。
 - **dev と本番の通信を分ける**: Kyverno の `environment-isolation` が dev（`usage.oam.dev/runtime=target`）と `prod-*` に NetworkPolicy（`environment-isolation`・`dev-access-relay`・`dev-to-dev`）を配り、Pod への着信を同じ Namespace と ingress-nginx からだけに絞ります（dev は、ほかの dev Namespace と port-forward の中継 Pod からも受けます）。dev のアプリから本番の DB や Redis には届きません。外向き通信は制限せず宛先側の Ingress NetworkPolicy で分離しています。本番でアプリ同士をつなぐときは、その本番の overlay に NetworkPolicy を足して許可します。
 - **管理画面・入口・Webhook・バックアップ基盤の NetworkPolicy 多層化**: Cloudflare Access は外からの経路しか守りません。`vela-system`（`vela-system-deny-all-ingress` + `velaux-allow-from-cloudflared` で `:8000` のみ `infra/cloudflared` から許可 + `vela-core-allow-webhook` で `:9443` のみコントロールプレーンとノードサブネットから許可 + `vela-core-egress-restrict` + `velaux-egress-restrict`）、`velaux-store`（`velaux-store-deny-all`）、Headlamp（`addons/headlamp/base/networkpolicy.yaml`）、ingress-nginx（`components/infrastructure/nginx-ingress/base/networkpolicy.yaml`）への着信を最小限に絞っています。さらに `kyverno`（TCP `9443`）・`external-secrets`（TCP `10250`）・`reloader`（全着信拒否）にも Ingress NetworkPolicy を置き、コントロールプレーン（`172.16.0.0/28`）とノードサブネット（`10.0.0.0/22`）以外の Pod からの Webhook DoS を防いでいます。外向き通信も `cloudflared`・`ingress-nginx`・`vela-core`・`velaux-server`・`vela-promote`・`backrest`・`pvc-backup-mover`・`manifest-backup` に Egress NetworkPolicy を設定し、必要最小限の宛先（対象 Service・DNS・コントロールプレーン API・外部 HTTPS / Tunnel）以外への横移動・データ持ち出しを遮断しています。NetworkPolicy を実際に効かせるため、クラスタは Dataplane V2（`datapath_provider = "ADVANCED_DATAPATH"`）で作ります（作成後は変更不可。各ノードに anetd の DaemonSet が載ります）。
 - **ESO・Reloader・Kyverno の RBAC 最小化**: ESO は基盤シークレットごとに `google_secret_manager_secret_iam_member` を個別に付与し（GCP IAM Condition の論理演算子上限を回避。`cloudflare-api-token` は対象外）、本番アプリ用のみ `prod-*` 接頭辞の IAM 条件を付与しています。ESO 側では `rbac.serviceAccountTokenCreate: false`・`processSecretStore: false`・`edit`/`view` への非集約を設定し、`ClusterSecretStore` の `conditions`（`infra` / `prod-*`）と Kyverno の `externalsecret-scope-by-namespace`（`prod-<app>_` 接頭辞強制）で多層保護します。Reloader は `watchGlobally: false`（`infra` のみ監視）＋ `ignoreJobs`/`ignoreCronJobs: true` ＋ Job/CronJob 権限パッチ除去で最小権限化し、Kyverno も `rbac.roles.aggregate.admin: false`・`backgroundController` の不要権限削除・`cleanup-controller` の Namespace 限定 `Role` 化を行っています。

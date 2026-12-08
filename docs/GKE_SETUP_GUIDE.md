@@ -28,26 +28,26 @@ gcloud auth application-default login
 
 以下を Terraform が作ります。state は最初から GCS（`wax100-tfstate`）に置き（下の 2.1・2.3）、**apply は 2 段階**で行います — Cloudflare 関連は Secret Manager に API トークンを登録してからの 2 回目で作られます（§3）。
 
-| ファイル               | 内容                                                                                                                     |
-| :--------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-| `providers.tf`         | Terraform 本体とプロバイダの版固定、GCS バックエンド、Cloudflare API トークン取得と `check`                              |
-| `variables.tf`         | プロジェクト・CIDR・マシンタイプ・Cloudflare・GitOps 等の入力変数と検証条件                                              |
-| `outputs.tf`           | クラスタ名・VelaUX URL・ワークロード用バケット名・閲覧専用 SA の出力                                                     |
-| `apis.tf`              | 必要な GCP API の有効化                                                                                                  |
-| `network.tf`           | VPC、サブネット、ファイアウォール、Cloud Router / NAT                                                                    |
-| `gke.tf`               | GKE クラスタ本体、system / platform / apps の 3 プール、Cloud Logging 除外フィルタ                                       |
-| `storage.tf`           | GKE のワークロードが使う唯一の GCS バケット `wax100-platform`（restic 専用。ソフト削除 30 日・`prevent_destroy`）        |
-| `backup.tf`            | restic のリポジトリ（`gs://wax100-platform`）への権限、restic の鍵                                                       |
-| `registry-cache.tf`    | Artifact Registry のリモートキャッシュ 4 種（60 日保持クリーンアップポリシー付き）                                       |
-| `secrets.tf`           | Cloudflare API トークン・GitHub トークン等の Secret の「器」、ESO のシークレット単位 IAM と GCS `DATA_READ` 監査ログ設定 |
-| `gitops.tf`            | Config Sync 用 Artifact Registry、Cloud Build トリガー、Fleet メンバーシップ                                             |
-| `app-builds.tf`        | アプリ用プライベート Artifact Registry (`apps`)、最小権限ビルド SA (`app-builder-sa`)、アプリ別 Cloud Build トリガー     |
-| `cloudflare-access.tf` | VelaUX UI・Headlamp・Backrest を保護する Cloudflare Access のアプリとポリシー                                            |
-| `cloudflare-tunnel.tf` | Cloudflare Tunnel 本体・ルーティング・DNS、トンネルトークンの Secret Manager への書き込み                                |
-| `cloudflare-zone.tf`   | ゾーン全体の HTTPS 強制・TLS 1.2 以上・HSTS の設定                                                                       |
-| `monitoring.tf`        | バックアップ Job / CronJob 失敗時の Cloud Monitoring アラートとメール通知先                                              |
-| `iam.tf`               | ノード用サービスアカウント (`gke-node`)、閲覧専用 SA（オプトイン）、kubectl を打てる人 (`cluster_operator_members`)      |
-| `state-bucket.tf`      | Terraform state を置く GCS バケット（`wax100-tfstate`）                                                                  |
+| ファイル               | 内容                                                                                                                                                                                                                      |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `providers.tf`         | Terraform 本体とプロバイダの版固定、GCS バックエンド、Cloudflare API トークン取得と `check`                                                                                                                               |
+| `variables.tf`         | プロジェクト・CIDR・マシンタイプ・Cloudflare・GitOps 等の入力変数と検証条件                                                                                                                                               |
+| `outputs.tf`           | クラスタ名・VelaUX URL・ワークロード用バケット名・閲覧専用 SA・アプリ用レジストリ/イメージ/Webhook/Access 保護 URL の出力                                                                                                 |
+| `apis.tf`              | 必要な GCP API の有効化                                                                                                                                                                                                   |
+| `network.tf`           | VPC、サブネット、ファイアウォール、Cloud Router / NAT                                                                                                                                                                     |
+| `gke.tf`               | GKE クラスタ本体、system / platform / apps の 3 プール、Cloud Logging 除外フィルタ                                                                                                                                        |
+| `storage.tf`           | GKE のワークロードが使う唯一の GCS バケット `wax100-platform`（restic 専用。ソフト削除 30 日・`prevent_destroy`）                                                                                                         |
+| `backup.tf`            | restic のリポジトリ（`gs://wax100-platform`）への権限、restic の鍵                                                                                                                                                        |
+| `registry-cache.tf`    | Artifact Registry のリモートキャッシュ 4 種（60 日保持クリーンアップポリシー付き）                                                                                                                                        |
+| `secrets.tf`           | Cloudflare API トークン・GitHub トークン等の静的 Secret の「器」、ESO のシークレット単位 IAM と GCS `DATA_READ` 監査ログ設定                                                                                              |
+| `gitops.tf`            | Config Sync 用 Artifact Registry、Cloud Build トリガー、Fleet メンバーシップ                                                                                                                                              |
+| `app-builds.tf`        | アプリ用 Private Artifact Registry (`apps`)、`app-builder-sa`、後処理スクリプト用 GCS バケット (`wax100-app-build-scripts`)、アプリ別ビルドトリガー（Dev Webhook 自動デプロイ・本番イメージ自動更新 `"pr"` / `"direct"`） |
+| `cloudflare-access.tf` | VelaUX UI・Headlamp・Backrest・VelaUX Webhook Service Token および汎用保護アプリ (`access_protected_apps`) の Cloudflare Access 定義                                                                                      |
+| `cloudflare-tunnel.tf` | Cloudflare Tunnel 本体・ルーティング・DNS、トンネルトークンの Secret Manager への書き込み                                                                                                                                 |
+| `cloudflare-zone.tf`   | ゾーン全体の HTTPS 強制・TLS 1.2 以上・HSTS の設定                                                                                                                                                                        |
+| `monitoring.tf`        | バックアップ Job / CronJob 失敗時の Cloud Monitoring アラートとメール通知先                                                                                                                                               |
+| `iam.tf`               | ノード用 SA (`gke-node`)、共通 WIF ローカル、閲覧専用 SA（オプトイン）、`cluster_operator_members`、本番アプリ向け Cloud SQL 接続権限 (`cloud_sql_client_apps`)                                                           |
+| `state-bucket.tf`      | Terraform state を置く GCS バケット（`wax100-tfstate`）                                                                                                                                                                   |
 
 ### 2.1 apply
 
@@ -73,15 +73,11 @@ terraform apply -var=cloudflare_account_id=   # 1 回目は Cloudflare を外す
 >
 > アプリ用イメージビルド（`app-builds.tf`）は同じ第 2 世代接続配下に Terraform でリポジトリリンク（`google_cloudbuildv2_repository`）とトリガー（`app-build-<app>`）を作成します。Google Cloud Build GitHub App のアクセス許可にビルド対象のアプリリポジトリ（Private 含む）を含めてから `terraform apply` してください。ビルド結果は `asia-northeast1-docker.pkg.dev/wax100/apps/<app>:{latest,sha-<commit>}` へ push され、GKE ノード（`gke-node` SA）が `imagePullSecrets` なしで pull できます。
 >
-> トリガーの SA（プラットフォーム用 `cloudbuild-sa` / アプリ用 `app-builder-sa`）に付けるのは、それぞれの Artifact Registry リポジトリ限定の書き込み・ログ書き込み・リポジトリのトークン読み取り（`roles/cloudbuild.readTokenAccessor`）だけです。`roles/cloudbuild.builds.builder` は全リポジトリへの書き込みを含むため付けていません。
+> トリガーの SA（プラットフォーム用 `cloudbuild-sa` / アプリ用 `app-builder-sa`）に付けるのは、それぞれの Artifact Registry リポジトリ限定の書き込み・ログ書き込み・リポジトリのトークン読み取り（`roles/cloudbuild.readTokenAccessor`）だけです（`app-builder-sa` は後処理有効時のみ専用 GCS バケット `wax100-app-build-scripts` の読み取り権限と対象 Secret の `secretAccessor` を追加）。`roles/cloudbuild.builds.builder` は全リポジトリへの書き込みを含むため付けていません。
 
-### 2.2 作られるノードプール
+### 2.2 作られるノードプールと配置確認
 
-| プール          | 種別    | マシン                                                               | スケール                          | taint                              |
-| :-------------- | :------ | :------------------------------------------------------------------- | :-------------------------------- | :--------------------------------- |
-| `system-pool`   | 通常 VM | e2-medium（`system_pool_machine_type`）                              | 1〜3                              | なし                               |
-| `platform-pool` | Spot    | e2-custom-2-4096（`platform_pool_machine_type`）。Config Sync もここ | 1〜3（`platform_pool_max_nodes`） | `gke-spot:NoSchedule`              |
-| `apps-pool`     | Spot    | e2-medium（`apps_pool_machine_type`）。dev と本番のアプリ            | 0〜3（`apps_pool_max_nodes`）     | `gke-spot` + GKE Sandbox（gVisor） |
+作られる 3 つのノードプール（`system-pool`・`platform-pool`・`apps-pool`）の仕様と Kyverno スケジューリング規則は [ARCHITECTURE.md](ARCHITECTURE.md) の §4 に集約しています。
 
 外からの入口（cloudflared / ingress-nginx）は **system-pool** に載ります。構築後、system の空き容量を確認してください。GKE 自身の kube-system がどれだけ使っているかは実機でしか分かりません。
 
@@ -104,7 +100,7 @@ kubectl delete pods -n config-management-monitoring --all
 kubectl delete pods -n resource-group-system --all
 ```
 
-アプリ Pod には Kyverno が nodeSelector と toleration を注入するため、**アプリ（dev も本番も）は `apps-pool` にだけ載り、`system-pool` には載りません**。詳細は [ARCHITECTURE.md](ARCHITECTURE.md) の「4. ノードプール設計」を参照してください。
+アプリ Pod には Kyverno が nodeSelector と toleration を注入するため、**アプリ（dev も本番も）は `apps-pool` にだけ載り、`system-pool` には載りません**。
 
 ### 2.3 state の置き場所
 
@@ -164,7 +160,7 @@ function Add-SecretVersion([string]$Id, [switch]$Create) {
 #   Zone    / Zone Settings     : Edit   （HTTPS 転送・TLS 1.2・HSTS を Terraform で設定する既定の動作に必要）
 Add-SecretVersion cloudflare-api-token
 
-# 昇格 PR 用の GitHub トークン
+# 昇格 PR・本番イメージ自動更新用の GitHub トークン
 # （k8s-platform の Contents / Pull requests: Read and write を持つ Fine-grained PAT）
 Add-SecretVersion vela-promote-github-token
 ```
@@ -180,12 +176,12 @@ Terraform がトンネルを作り、そのトークンを Secret Manager に書
 次の設定は GitHub のリポジトリ設定にあり、コードからは確認できません。構築するときに、以下がすべて入っているか手で確認してください。
 
 1. **`main` にルールセット（または branch protection）を付ける。** 次の条件をすべて満たすこと。
-   - Pull Request でしか変更できず、承認（approve）を 1 件以上必須にする。
+   - Pull Request でしか変更できず、承認（approve）を 1 件以上必須にする（なお、個人運用等で `app_build_triggers.<app>.prod_deploy_mode = "direct"` を使って Cloud Build から `main` へ自動 fast-forward コミットする場合は、PR 必須ルールと両立しないため `prod_deploy_mode = "pr"` にするか、自動コミット用 PAT のバイパス方針を明示判断してください）。
    - 次のステータスチェックの成功を必須にする。表示名は GitHub に出るとおりに書いています。
      - `Kustomize & Schema Validation`（ci.yml の `validate`）
      - `format-lint`（format-and-lint.yml）
      - `trufflehog` と `gitleaks`（secret-scanning.yml）
-   - `Hydrate Manifests` の `render` と `commit` は**必須にしない**。hydrate.yml は `addons/**`・`components/**`・`Makefile.toml`・自身のファイルが変わった PR でしか動かないため、それ以外の PR が「Waiting」のまま止まってしまいます。
+   - `Hydrate Manifests` の `render` と `commit` は**必須にしない**。hydrate.yml は `addons/**`・`components/**`・`Makefile.toml`・`.github/actions/setup-gitops-tools/**`・自身のファイルが変わった PR でしか動かないため、それ以外の PR が「Waiting」のまま止まってしまいます。
    - 管理者を含め、バイパスを許可しない。
    - force push と `main` の削除を禁止する。
 2. **ルールが必要な理由。**
@@ -196,7 +192,7 @@ Terraform がトンネルを作り、そのトークンを Secret Manager に書
    - Fine-grained PAT で、対象は `waxsd100/k8s-platform` の 1 リポジトリだけにする。
    - 権限は **Contents** と **Pull requests** の Read and write だけにする（`terraform/secrets.tf` に書いたとおり。ほかの権限は付けない）。
    - 有効期限を付ける。期限切れ後の差し替えは「8.4 Secret をローテーションしたとき」を参照。
-   - PAT の持ち主のアカウントは、ルールをバイパスできず、自分が作った PR を承認できないこと。
+   - PAT の持ち主のアカウントは、ルールをバイパスできず、自分が作った PR を承認できないこと（`prod_deploy_mode = "pr"` 運用の標準前提）。
 4. **公開リポジトリとして、次の 2 つも有効にすることを推奨します。** Secret scanning の push protection と、Private vulnerability reporting。
 
 ## 4. コントロールプレーンへの到達経路 (DNS エンドポイント + IAM)
@@ -463,18 +459,7 @@ kubectl create job --from=cronjob/vela-promote vela-promote-manual -n infra
 kubectl logs -n infra job/vela-promote-manual -f
 ```
 
-PR には以下が入ります。
-
-| ファイル                                   | 内容                                                                                                  | 再昇格時     |
-| :----------------------------------------- | :---------------------------------------------------------------------------------------------------- | :----------- |
-| `base/application.yaml`                    | サニタイズ済み KubeVela `Application` CR（非所有の補助リソースがあれば `base/resources.yaml` も出力） | 上書きされる |
-| `overlays/production/namespace.yaml`       | `prod-<app>`                                                                                          | 上書きされる |
-| `overlays/production/velaux-sync.yaml`     | VelaUX `Production (GitOps Read-Only)` プロジェクト可視化用の ConfigMap（`velaux-store` に配置）      | 上書きされる |
-| `overlays/production/ingress.yaml`         | `<app>.wax100.io` での公開（dev に Ingress / gateway があるか `wax100.io/public=true` の場合のみ）    | **保持**     |
-| `overlays/production/hpa.yaml`             | Deployment コンポーネントごとの HPA（CPU 70%、2〜5 台）                                               | **保持**     |
-| `overlays/production/pdb.yaml`             | Deployment ごとの PDB（最低 1 台）                                                                    | **保持**     |
-| `overlays/production/external-secret.yaml` | 参照 Secret の雛形                                                                                    | **保持**     |
-| `overlays/production/kustomization.yaml`   | overlay 本体（`NamespaceTransformer` `unsetOnly: true`）                                              | **保持**     |
+PR には `base/{application,resources,kustomization}.yaml` と `overlays/production/{namespace,velaux-sync,ingress,hpa,pdb,external-secret,kustomization}.yaml` が入ります（生成ファイル一覧と再昇格時の上書き/保持ルールは [DEPLOYMENT_FLOW.md](DEPLOYMENT_FLOW.md) の §3.1）。
 
 **PR 本文にやることが書かれています** — 公開 URL、Secret Manager に登録が必要なシークレット ID、
 PVC の警告。Secret を登録するまで本番の Pod は起動しません。
@@ -485,12 +470,12 @@ Add-SecretVersion prod-<app>_<secret>-<key> -Create
 ```
 
 マージすると Config Sync が `prod-<app>` と `velaux-sync.yaml` へ同期し、**以降その Namespace は VelaUX から
-変更できなくなります**（`velaux-cluster-boundary` VAP と Kyverno の `velaux-namespace-boundary` が Admission で拒否。VelaUX 上での状態・ログの読取専用閲覧は可能）。
+変更できなくなります**（VelaUX UI/API 層・RBAC・`velaux-cluster-boundary` VAP・Kyverno `velaux-namespace-boundary` の 4 層が拒否。VelaUX 上での状態・ログの読取専用閲覧は可能）。
 本番の変更は `components/apps/` への PR で行ってください。
 
 **2 回目以降はラベル操作も不要です。** 一度 `components/apps/` に載ったアプリは、ジョブが
 毎時 dev の状態と突き合わせ、差分があれば自動で追従 PR を立てます。同じアプリの PR が
-開いている間は新しい PR を立てません。マージは常に手動です。
+開いている間は新しい PR を立てません。マージは常に手動です（`prod_deploy_components` による Dev 停止中の本番イメージ自動更新については [DEPLOYMENT_FLOW.md](DEPLOYMENT_FLOW.md) の §3.1.1 を参照）。
 
 本番固有の差分（レプリカ数、リソース要求など）は `overlays/production/` に書いてください。
 `base/application.yaml`（および `base/resources.yaml`）は再昇格のたびに上書きされます。
@@ -498,7 +483,7 @@ Add-SecretVersion prod-<app>_<secret>-<key> -Create
 #### アプリの公開について
 
 `*.wax100.io` は Cloudflare Tunnel がまとめて ingress-nginx に流しているため、
-**アプリごとに Cloudflare 側でやることはありません**。dev に Ingress / gateway トレイトがあるか、Namespace に `wax100.io/public=true` を付けて昇格して `ingress.yaml` が Git に入った時点で `https://<app>.wax100.io` が有効になります（内部ワーカーや BOT は既定では外部公開されません）。別のホスト名にしたい場合だけ
+**アプリごとに Cloudflare 側でやることはありません**。dev に Ingress / gateway トレイトがあるか、Namespace に `wax100.io/public=true` を付けて昇格して `ingress.yaml` が Git に入った時点で `https://<app>.wax100.io` が有効になります（内部ワーカーや BOT は既定では外部公開されません）。管理ダッシュボード等に Cloudflare Access を掛けたい場合は `terraform/variables.tf` の `access_protected_apps` を先に適用してください（ルーティング仕様は [ARCHITECTURE.md](ARCHITECTURE.md) の §5）。別のホスト名にしたい場合だけ
 `ingress.yaml` の `host` を書き換え、その名前の DNS を Cloudflare に足してください。
 
 ### 8.6 アプリ定義と `velaux-store` のバックアップ
@@ -524,8 +509,8 @@ kubectl get deploy -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.meta
 
 ### 8.8 アプリの DB とバックアップ
 
-アプリの DB は **dev も本番もクラスタ内**に置きます（KubeVela / VelaUX 本体は外部 DB を持ちません）。
-毎日 JST 03:30 に CronJob `infra/db-backup` が全 DB の論理ダンプを取り、restic で GCS 上のリポジトリに送ります（[BACKUP.md](BACKUP.md)）。
+アプリの DB は **dev も本番もクラスタ内**に置くのが基本です（KubeVela / VelaUX 本体は外部 DB を持ちません。本番のみ既存の Cloud SQL へ接続したい場合は下のオプトイン設定を利用できます）。
+毎日 JST 03:30 に CronJob `infra/db-backup` がクラスタ内全 DB の論理ダンプを取り、restic で GCS 上のリポジトリに送ります（[BACKUP.md](BACKUP.md)）。
 
 #### DB の作り方（KubeVela / VelaUX）
 
@@ -551,6 +536,7 @@ VelaUX の同じ `Application`（同じ Dev Namespace）に、`statefulset` コ�
   `docker.io/bitnami/mysql` にはタグが残っておらず、`bitnami/postgresql` も `latest` だけです（Pod を作り直すと pull できなくなるおそれがある）。
   新しく作るときは上の公式イメージにしてください
 - **同じ Dev Namespace に置けばアプリと一緒に昇格されます。** `vela-promote` がアプリと DB をまとめて `prod-<app>` へ昇格します（本番の DB は空で立ち上がり、パスワードは PR 本文の ID で Secret Manager に登録します）。DB は何台立ててもかまわず、バックアップは `containerPort` `5432` / `3306` を宣言したコンテナをすべて取ります
+- **本番だけ既存の Cloud SQL へ接続する場合（オプトイン）**: Dev 側のローカル DB コンポーネントに `wax100.io/dev-only: "true"` 注釈／ラベルを付けて昇格から除外し、`terraform/variables.tf`（または `terraform.tfvars`）の `cloud_sql_client_apps` へ `<app>` を追加して `terraform apply` すると、Workload Identity Federation により `prod-<app>/cloud-sql-proxy` ServiceAccount へ静的鍵なしで `roles/cloudsql.client` が付与されます（Cloud SQL Auth Proxy 本体と ServiceAccount は `components/apps/<app>/overlays/production/` へ配置）
 - DB の Pod も `apps-pool`（Spot）に載ります。回収されるとしばらく止まりますが、データは Persistent Disk にあるので消えません
 
 #### バックアップと戻し方
@@ -720,22 +706,22 @@ gcloud iam service-accounts keys delete <KEY_ID> --iam-account="$(terraform outp
 
 ## 9. トラブルシューティング
 
-| 症状                                           | 原因と対処                                                                                                                                                                                                                                                                                                                                                              |
-| :--------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VelaUX / `vela-core` が起動しない              | `kubectl describe pod -n vela-system`・`kubectl logs -n vela-system deploy/velaux-server` / `deploy/kubevela-vela-core`、および `velaux-store` Namespace と `ConfigMap/pj-production` の存在を確認                                                                                                                                                                      |
-| `Application` 作成が Admission で拒否される    | `vela-application-guard`（厳選 43 定義・禁止パラメータ）または `ingress-hosts-by-environment`（`dev-<app>.wax100.io`）のエラーメッセージを確認                                                                                                                                                                                                                          |
-| `ImagePullBackOff`                             | GAR のリモートキャッシュ（`registry-cache.tf`）が作られているか、ノードの SA に `roles/artifactregistry.reader` があるかを確認                                                                                                                                                                                                                                          |
-| アプリ Pod が Pending のまま                   | `apps-pool` の上限（`apps_pool_max_nodes`）に到達。クラスタ全体の `resource_limits` は**設定していません**（手動プールの合計にも効き、各プールの上限より先に頭打ちになるため）                                                                                                                                                                                          |
-| Cloud Build が失敗する                         | `kustomize build --enable-helm clusters/platform` をローカルで再現。Helm チャートの取得はビルド時にネットワークを使う                                                                                                                                                                                                                                                   |
-| RootSync が同期しない                          | `config-sync-sa` の Workload Identity と、Artifact Registry の読み取り権限を確認                                                                                                                                                                                                                                                                                        |
-| `kubectl` が 401 / 403                         | `gcloud auth login` が切れているか、IAM に `container.clusters.connect`（`roles/container.developer` 等）が無い。`gcloud container clusters get-credentials ... --dns-endpoint` をやり直す                                                                                                                                                                              |
-| `kubectl` が接続できない                       | kubeconfig が内部 IP を指している可能性がある。`--dns-endpoint` 付きで `get-credentials` をやり直す                                                                                                                                                                                                                                                                     |
-| アプリが `apps-pool` 以外に載る                | Kyverno の `pin-apps-to-apps-pool` が対象 Namespace を除外していないか確認（`kubectl get clusterpolicy pin-apps-to-apps-pool -o yaml`）                                                                                                                                                                                                                                 |
-| dev のアプリが起動しない・ボリュームが見えない | dev（VelaUX が作った Namespace）は本番と同じノードを共有するため、例外なく gVisor（GKE Sandbox）で動く。永続ボリュームは `standard-rwo` の PVC を使用し（`kubectl get pvc -n <ns>` で確認）、port-forward は `hack/dev-port-forward.sh` を使う。gVisor 非対応のシステムコールがどうしても必要なアプリは、dev ではサンドボックスを外さず昇格フロー（`prod-*`）側で動かす |
-| VelaUX が本番 Namespace を更新できない         | 仕様です。`velaux-cluster-boundary` VAP と `velaux-namespace-boundary` が拒否しています（閲覧は `Production (GitOps Read-Only)` プロジェクトから可能）。本番の変更は `components/apps/` への PR で行ってください                                                                                                                                                        |
-| 昇格 PR が立たない                             | 初回はラベル（`kubectl get ns -l wax100.io/promote=true`）を確認。2 回目以降は `components/apps/<app>/` の有無を確認。**同じアプリの PR が開いていると新しい PR は立ちません**。Namespace `infra` の `vela-promote` CronJob ログと `infra/vela-promote` Secret（`vela-promote-github-token` の PAT 権限）を確認                                                         |
-| 本番アプリが `CreateContainerConfigError`      | `overlays/production/external-secret.yaml` が指す ID が Secret Manager に無い。`kubectl describe externalsecret -n prod-<app>` で不足している ID を確認                                                                                                                                                                                                                 |
-| `https://<app>.wax100.io` が 404               | ingress-nginx まで届いて Ingress のホストに一致していない。`kubectl get ingress -n prod-<app>` の host と、Cloudflare のトンネル設定に `*.wax100.io` があるかを確認                                                                                                                                                                                                     |
+| 症状                                           | 原因と対処                                                                                                                                                                                                                                                                                                                                                                    |
+| :--------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VelaUX / `vela-core` が起動しない              | `kubectl describe pod -n vela-system`・`kubectl logs -n vela-system deploy/velaux-server` / `deploy/kubevela-vela-core`、および `velaux-store` Namespace と `ConfigMap/pj-production` の存在を確認                                                                                                                                                                            |
+| `Application` 作成が Admission で拒否される    | `vela-application-guard`（全 48 定義のうち Application 対象 43 定義・禁止パラメータ）または `ingress-hosts-by-environment`（`dev-<app>.wax100.io`）のエラーメッセージを確認                                                                                                                                                                                                   |
+| `ImagePullBackOff`                             | GAR のリモートキャッシュ（`registry-cache.tf`）が作られているか、ノードの SA に `roles/artifactregistry.reader` があるかを確認                                                                                                                                                                                                                                                |
+| アプリ Pod が Pending のまま                   | `apps-pool` の上限（`apps_pool_max_nodes`）に到達。クラスタ全体の `resource_limits` は**設定していません**（手動プールの合計にも効き、各プールの上限より先に頭打ちになるため）                                                                                                                                                                                                |
+| Cloud Build が失敗する                         | `kustomize build --enable-helm clusters/platform` をローカルで再現。Helm チャートの取得はビルド時にネットワークを使う                                                                                                                                                                                                                                                         |
+| RootSync が同期しない                          | `config-sync-sa` の Workload Identity と、Artifact Registry の読み取り権限を確認                                                                                                                                                                                                                                                                                              |
+| `kubectl` が 401 / 403                         | `gcloud auth login` が切れているか、IAM に `container.clusters.connect`（`roles/container.developer` 等）が無い。`gcloud container clusters get-credentials ... --dns-endpoint` をやり直す                                                                                                                                                                                    |
+| `kubectl` が接続できない                       | kubeconfig が内部 IP を指している可能性がある。`--dns-endpoint` 付きで `get-credentials` をやり直す                                                                                                                                                                                                                                                                           |
+| アプリが `apps-pool` 以外に載る                | Kyverno の `pin-apps-to-apps-pool` が対象 Namespace を除外していないか確認（`kubectl get clusterpolicy pin-apps-to-apps-pool -o yaml`）                                                                                                                                                                                                                                       |
+| dev のアプリが起動しない・ボリュームが見えない | dev（VelaUX が作った Namespace）は本番と同じノードを共有するため、例外なく gVisor（GKE Sandbox）で動く。永続ボリュームは `standard-rwo` の PVC を使用し（`kubectl get pvc -n <ns>` で確認）、port-forward は [KUBEVELA_SETUP.md](KUBEVELA_SETUP.md) の §7 のスクリプト（`.sh` / `.ps1`）を使う。gVisor 非対応のシステムコールが必要なアプリは昇格フロー（`prod-*`）側で動かす |
+| VelaUX が本番 Namespace を更新できない         | 仕様です。VelaUX UI/API 層・RBAC・`velaux-cluster-boundary` VAP・Kyverno `velaux-namespace-boundary` の 4 層が拒否しています（閲覧は `Production (GitOps Read-Only)` プロジェクトから可能）。本番の変更は `components/apps/` への PR で行ってください                                                                                                                         |
+| 昇格 PR が立たない                             | 初回はラベル（`kubectl get ns -l wax100.io/promote=true`）を確認。2 回目以降は `components/apps/<app>/` の有無を確認。**同じアプリの PR が開いていると新しい PR は立ちません**。Namespace `infra` の `vela-promote` CronJob ログと `infra/vela-promote` Secret（`vela-promote-github-token` の PAT 権限）を確認                                                               |
+| 本番アプリが `CreateContainerConfigError`      | `overlays/production/external-secret.yaml` が指す ID が Secret Manager に無い。`kubectl describe externalsecret -n prod-<app>` で不足している ID を確認                                                                                                                                                                                                                       |
+| `https://<app>.wax100.io` が 404               | ingress-nginx まで届いて Ingress のホストに一致していない。`kubectl get ingress -n prod-<app>` の host と、Cloudflare のトンネル設定に `*.wax100.io` があるかを確認                                                                                                                                                                                                           |
 
 ## 10. 完全削除 (Teardown)
 
@@ -747,6 +733,8 @@ gcloud iam service-accounts keys delete <KEY_ID> --iam-account="$(terraform outp
 | `terraform/backup.tf`       | `random_password.restic_repository`・`google_secret_manager_secret.restic_repository_password`・`google_secret_manager_secret_version.restic_repository_password` |
 | `terraform/storage.tf`      | `google_storage_bucket.main`（`wax100-platform`。restic リポジトリ本体）                                                                                          |
 | `terraform/state-bucket.tf` | `google_storage_bucket.tf_state`（`wax100-tfstate`。Terraform state 自身の格納先）                                                                                |
+
+> **補足**: `terraform/app-builds.tf` が作成する `wax100-app-build-scripts` バケット（Cloud Build 後処理 Python スクリプトの配信用）は Git から再生成可能なため `force_destroy = true`・ソフト削除 0 日となっており、手動で空にせずとも `terraform destroy` で自動削除されます。
 
 本当にすべて消すときは、必要なバックアップを手元に退避したうえで、次の手順で実行します。
 
@@ -763,7 +751,7 @@ terraform state rm google_storage_bucket.tf_state
 # 3. バックアップ用バケットの中身を空にする（force_destroy = false のため）
 gcloud storage rm -r "gs://wax100-platform/**" --project=wax100
 
-# 4. プラットフォーム全体を破棄する
+# 4. プラットフォーム全体を破棄する（wax100-app-build-scripts は force_destroy = true のため自動削除）
 terraform destroy
 
 # 5. state バケットも不要であれば最後に手動削除する
