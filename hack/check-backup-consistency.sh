@@ -24,7 +24,7 @@
 #   8. Kyverno の webhookConfiguration.matchConditions と各ルールの exclude.namespaces が一致し、
 #      gke-* および必須プラットフォーム Namespace（vela-system / velaux-store）が抜け落ちていないこと
 #   9. Kyverno 生成 NetworkPolicy 名（KYVERNO_NETWORK_POLICIES）の 3 か所一致と、
-#      予約・除外 Namespace 一覧（terraform/gke.tf・promote.rb・cronjob.yaml・
+#      予約・除外 Namespace 一覧（terraform/gke.tf・scripts/promote.rb・scripts/run.sh・
 #      dev-port-forward.sh・manifest-backup）の整合性
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -1206,8 +1206,8 @@ end
 # -----------------------------------------------------------------------------
 ENV_ISOLATION_POLICY = "addons/kyverno/base/clusterpolicy-environment-isolation.yaml"
 CLEAN_MANIFESTS_RB = "#{BASE}/scripts/clean-manifests.rb"
-PROMOTE_RB = "components/infrastructure/vela-promote/base/promote.rb"
-PROMOTE_CRONJOB = "components/infrastructure/vela-promote/base/cronjob.yaml"
+PROMOTE_RB = "components/infrastructure/vela-promote/base/scripts/promote.rb"
+PROMOTE_RUN_SH = "components/infrastructure/vela-promote/base/scripts/run.sh"
 TF_GKE = "terraform/gke.tf"
 MANIFEST_BACKUP_YAML = "#{BASE}/manifest-backup.yaml"
 MANIFEST_BACKUP_SH = "#{BASE}/scripts/manifest-backup.sh"
@@ -1226,7 +1226,7 @@ missing_parity_files = [
   ENV_ISOLATION_POLICY,
   CLEAN_MANIFESTS_RB,
   PROMOTE_RB,
-  PROMOTE_CRONJOB,
+  PROMOTE_RUN_SH,
   TF_GKE,
   DEV_PF_SCRIPT,
   DEV_PF_PS1_SCRIPT,
@@ -1270,15 +1270,15 @@ else
     end
   end
 
-  # 9b. Reserved / platform namespaces 4-way exact parity + manifest-backup coverage
+  # 9b. Reserved / platform namespaces 5-way exact parity + manifest-backup coverage
   tf_gke_m = File.read(TF_GKE).match(/NOT\s+resource\.labels\.namespace_name=~\s*"\^\(([^)]+)\)\$"/)
   tf_reserved = tf_gke_m ? normalize_ns_patterns(tf_gke_m[1].split("|")) : nil
 
   promote_re_m = File.read(PROMOTE_RB).match(/RESERVED_NS_RE\s*=\s*\/\\A\(\?:(.*?)\)\\z\/x/m)
   promote_reserved = promote_re_m ? normalize_ns_patterns(promote_re_m[1].split("|")) : nil
 
-  cron_m = File.read(PROMOTE_CRONJOB).match(/is_reserved_namespace\(\)\s*\{\s*case\s+"\$1"\s+in\s*\n\s*([^)]+)\)/m)
-  cron_reserved = cron_m ? normalize_ns_patterns(cron_m[1].gsub(/\\\n/, " ").split("|")) : nil
+  run_sh_m = File.read(PROMOTE_RUN_SH).match(/is_reserved_namespace\(\)\s*\{\s*case\s+"\$1"\s+in\s*\n\s*([^)]+)\)/m)
+  run_sh_reserved = run_sh_m ? normalize_ns_patterns(run_sh_m[1].gsub(/\\\n/, " ").split("|")) : nil
 
   pf_m = File.read(DEV_PF_SCRIPT).match(/case\s+"\$\{namespace\}"\s+in\s*\n(.*?)\)/m)
   pf_reserved = pf_m ? normalize_ns_patterns(pf_m[1].gsub(/\\\n/, " ").split("|")) : nil
@@ -1289,7 +1289,7 @@ else
   reserved_sources = {
     TF_GKE => tf_reserved,
     PROMOTE_RB => promote_reserved,
-    PROMOTE_CRONJOB => cron_reserved,
+    PROMOTE_RUN_SH => run_sh_reserved,
     DEV_PF_SCRIPT => pf_reserved,
     DEV_PF_PS1_SCRIPT => pf_ps1_reserved
   }
