@@ -152,6 +152,8 @@ spec:
             value: tcp/robopolice-zenoh:7447
           - name: HEALTH_BIND
             value: "0.0.0.0:8081"
+          - name: WORKER_THREADS
+            value: "2"
           - name: RUST_LOG
             value: info
         image: "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice-worker:sha-b399876a221e70b01ff3a5c24c2ad02f5cbba7a9"
@@ -176,8 +178,8 @@ spec:
           type: scaler
         - properties:
             limits:
-              cpu: 500m
-              memory: 256Mi
+              cpu: 1000m
+              memory: 384Mi
             requests:
               cpu: 50m
               memory: 64Mi
