@@ -8,6 +8,7 @@ resources:
   - ingress.yaml
   - external-secret.yaml
   - cloud-sql-proxy.yaml
+  - zenoh.yaml
 
 # NOTE: top-level の namespace: は設定しない。設定すると velaux-sync.yaml
 #       (namespace: velaux-store) まで prod-robopolice に書き換わってしまうため、
@@ -28,6 +29,7 @@ transformers:
 #   - PGDATABASE / PGUSER: 既存 Cloud SQL (wax100-db) の robo_police / robo-police に合わせる
 #   - MESSAGE_HISTORY_DAYS: Dev 側が "1" 等に変わっても本番の過去ログ自動削除を防止（"0" = 無制限）
 #   - WEB_DASHBOARD: Cloudflare Access + cloudflared JWT 検証（terraform/cloudflare-access.tf）配下で有効化
+#   - ZENOH_REST_URL / ZENOH_WORKER_ENABLED: 内部 Zenoh ルーター（zenoh.yaml）経由のリアルタイム配信・Rust ワーカー委譲
 patches:
   - target:
       group: core.oam.dev
@@ -48,3 +50,5 @@ patches:
               PGUSER: robo-police
               MESSAGE_HISTORY_DAYS: "0"
               WEB_DASHBOARD: "true"
+              ZENOH_REST_URL: "http://robopolice-zenoh:8000"
+              ZENOH_WORKER_ENABLED: "true"

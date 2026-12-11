@@ -1,0 +1,143 @@
+# RoboPolice 用の内部 Eclipse Zenoh ルーター（REST plugin + bounded memory storage）。
+# クラスター内部通信専用（Ingress には公開せず、Cloudflare Access 配下の
+# robopolice-app が /api/events/stream SSE へ中継し、robopolice-worker が Queryable を提供する）。
+#
+# 安全設計:
+#   - multicast / gossip / shared_memory を明示無効化（GKE Pod ネットワーク & ReadOnlyRootFilesystem 環境向け）。
+#   - 永続ストレージは使わず、status/** と 100 スロットの bounded ring (feed/slot/*) のみメモリ保持。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: robopolice-zenoh-config
+data:
+  zenoh.json5: |
+    {
+      mode: "router",
+      listen: {
+        endpoints: ["tcp/0.0.0.0:7447"]
+      },
+      scouting: {
+        multicast: { enabled: false },
+        gossip: { enabled: false }
+      },
+      transport: {
+        shared_memory: { enabled: false }
+      },
+      plugins_loading: {
+        enabled: true
+      },
+      plugins: {
+        rest: {
+          http_port: 8000
+        },
+        storage_manager: {
+          storages: {
+            status: {
+              key_expr: "robopolice/status/**",
+              volume: "memory"
+            },
+            feed_ring: {
+              key_expr: "robopolice/feed/slot/*",
+              volume: "memory"
+            }
+          }
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: robopolice-zenoh
+  labels:
+    app.kubernetes.io/name: robopolice-zenoh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: robopolice-zenoh
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: robopolice-zenoh
+      annotations:
+        wax100.io/backup: "false"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: zenohd
+          image: eclipse/zenoh:1.10.2@sha256:1885c59e7df9f38f73cc3ec0ba5b8efccb566b059a9ae3dd9c3095dcf760b86f
+          args:
+            - "-c"
+            - "/etc/zenoh/zenoh.json5"
+          env:
+            - name: HOME
+              value: "/tmp"
+          ports:
+            - name: zenoh
+              containerPort: 7447
+              protocol: TCP
+            - name: rest
+              containerPort: 8000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /robopolice/status/health
+              port: rest
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /robopolice/status/health
+              port: rest
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/zenoh
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "192Mi"
+      volumes:
+        - name: config
+          configMap:
+            name: robopolice-zenoh-config
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: robopolice-zenoh
+  labels:
+    app.kubernetes.io/name: robopolice-zenoh
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: robopolice-zenoh
+  ports:
+    - name: zenoh
+      port: 7447
+      targetPort: zenoh
+      protocol: TCP
+    - name: rest
+      port: 8000
+      targetPort: rest
+      protocol: TCP

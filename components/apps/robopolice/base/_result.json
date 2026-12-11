@@ -263,6 +263,56 @@
             ]
           },
           "type": "statefulset"
+        },
+        {
+          "name": "robopolice-worker",
+          "properties": {
+            "cpu": "500m",
+            "env": [
+              {
+                "name": "ZENOH_CONNECT",
+                "value": "tcp/robopolice-zenoh:7447"
+              },
+              {
+                "name": "HEALTH_BIND",
+                "value": "0.0.0.0:8081"
+              },
+              {
+                "name": "RUST_LOG",
+                "value": "info"
+              }
+            ],
+            "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice-worker:latest",
+            "imagePullPolicy": "Always",
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": 8081
+              },
+              "initialDelaySeconds": 5,
+              "periodSeconds": 30,
+              "timeoutSeconds": 5
+            },
+            "memory": "256Mi",
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": 8081
+              },
+              "initialDelaySeconds": 3,
+              "periodSeconds": 10,
+              "timeoutSeconds": 3
+            }
+          },
+          "traits": [
+            {
+              "properties": {
+                "replicas": 1
+              },
+              "type": "scaler"
+            }
+          ],
+          "type": "worker"
         }
       ],
       "workflow": {

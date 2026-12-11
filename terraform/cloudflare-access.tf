@@ -49,11 +49,11 @@ locals {
     }
   }
 
-  # Dev 自動デプロイ（VelaUX Webhook 通知）を有効にするアプリの一覧
-  velaux_webhook_apps = {
-    for k, v in var.app_build_triggers : k => v
+  # Dev 自動デプロイ（VelaUX Webhook 通知）を有効にするアプリの一覧（target_app 単位で集約）
+  velaux_webhook_apps = toset([
+    for k, v in var.app_build_triggers : coalesce(v.target_app, k)
     if length(v.auto_deploy_components) > 0
-  }
+  ])
 
   velaux_webhook_access_enabled = (
     local.cloudflare_access_enabled &&
