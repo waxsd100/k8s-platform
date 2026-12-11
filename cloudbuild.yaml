@@ -19,29 +19,8 @@ steps:
         # 0. このビルドが main の最新コミットに対するものか確認する
         # manifest-sync トリガー（main への push）以外から起動されると COMMIT_SHA が空になり、
         # 未コミットの内容が platform タグで本番に出てしまうため、ここで止める。
-        if ! printf '%s' "$$COMMIT_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-          echo "ERROR: COMMIT_SHA が 40 桁の SHA ではありません。" >&2
-          echo "このビルドは manifest-sync トリガー（main への push）から起動する必要があります。gcloud builds submit では実行できません。" >&2
-          exit 1
-        fi
-
-        # main の現在の先端を取得する。リポジトリは公開なので認証は不要。
-        # リポジトリを移す場合はトリガーの substitutions (_REPO_URL) で上書きする。
-        if ! LS_OUT=$$(git ls-remote "$$REPO_URL" refs/heads/main); then
-          echo "ERROR: git ls-remote が失敗しました。main の先端を確認できないためビルドを中断します。" >&2
-          exit 1
-        fi
-        MAIN_SHA=$$(printf '%s\n' "$$LS_OUT" | cut -f1)
-        if ! printf '%s' "$$MAIN_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-          echo "ERROR: main の先端コミットを取得できませんでした。" >&2
-          exit 1
-        fi
         # ビルド後のタグ更新直前（Step 3）でも再度照合し、並行ビルド追い越しによる巻き戻しを防ぐ。
-        if [ "$$MAIN_SHA" != "$$COMMIT_SHA" ]; then
-          echo "ERROR: main にはこのコミットより新しいコミットがあります（main: $$MAIN_SHA）。" >&2
-          echo "新しいコミットのビルドが platform タグを更新するため、このビルドは中断します。古いビルドで platform を巻き戻さないための措置です。" >&2
-          exit 1
-        fi
+        sh hack/cloudbuild-verify-main.sh pre-build
 
         # kustomize v5.8.1 を固定インストール (再現性のあるビルドのため)
         curl -fsSLO --retry 3 --retry-delay 2 "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.1/kustomize_v5.8.1_linux_amd64.tar.gz"
@@ -114,20 +93,7 @@ steps:
       - |
         set -eu
         apk add --no-cache git
-        if ! LS_OUT=$$(git ls-remote "$$REPO_URL" refs/heads/main); then
-          echo "ERROR: タグ更新前の git ls-remote が失敗しました。main の先端を確認できないため中断します。" >&2
-          exit 1
-        fi
-        MAIN_SHA=$$(printf '%s\n' "$$LS_OUT" | cut -f1)
-        if ! printf '%s' "$$MAIN_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-          echo "ERROR: main の先端コミットを取得できませんでした。" >&2
-          exit 1
-        fi
-        if [ "$$MAIN_SHA" != "$$COMMIT_SHA" ]; then
-          echo "ERROR: ビルド中に main が進みました（main: $$MAIN_SHA, build: $$COMMIT_SHA）。" >&2
-          echo "新しいコミットのビルドが platform タグを更新するため、このビルドのタグ付けは中断します。" >&2
-          exit 1
-        fi
+        sh hack/cloudbuild-verify-main.sh pre-tag
 
   # 4. 最新コミットであることを再確認できたので :platform タグを更新する
   - name: "gcr.io/go-containerregistry/crane:v0.22.1@sha256:1f968817b95790bed063f71175aa6b8ff879fa17064020415f3e18bb6e6a36e1"
