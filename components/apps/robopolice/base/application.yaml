@@ -147,7 +147,6 @@ spec:
       type: statefulset
     - name: robopolice-worker
       properties:
-        cpu: 500m
         env:
           - name: ZENOH_CONNECT
             value: tcp/robopolice-zenoh:7447
@@ -164,7 +163,6 @@ spec:
           initialDelaySeconds: 5
           periodSeconds: 30
           timeoutSeconds: 5
-        memory: 256Mi
         readinessProbe:
           httpGet:
             path: /healthz
@@ -176,6 +174,14 @@ spec:
         - properties:
             replicas: 1
           type: scaler
+        - properties:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+          type: resource
       type: worker
   workflow:
     mode: {}
