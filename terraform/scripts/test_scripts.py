@@ -530,6 +530,9 @@ class TestSyncProdImage(unittest.TestCase):
         rp_app = (REPO_ROOT / "components/apps/robopolice/base/application.yaml").read_text(encoding="utf-8")
         rp_base = (REPO_ROOT / "components/apps/robopolice/base/_result.json").read_text(encoding="utf-8")
         rp_prod = (REPO_ROOT / "components/apps/robopolice/overlays/production/_result.json").read_text(encoding="utf-8")
+        m_app_img = re.search(r"asia-northeast1-docker\.pkg\.dev/wax100/apps/robopolice:[^\s\"]+", rp_app)
+        self.assertIsNotNone(m_app_img)
+        app_img = m_app_img.group(0)
         files = {
             "components/apps/robopolice/base/application.yaml": rp_app,
             "components/apps/robopolice/base/_result.json": rp_base,
@@ -551,7 +554,7 @@ class TestSyncProdImage(unittest.TestCase):
             self.assertEqual(len(state.ref_updates), 1)
             blobs = "\n".join(state.blobs.values())
             self.assertIn(worker_img, blobs)
-            self.assertIn("asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-e99548900d79aa0b9d6ae441d7121d5ac74179b7", blobs)
+            self.assertIn(app_img, blobs)
         finally:
             httpd.shutdown()
             httpd.server_close()

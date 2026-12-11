@@ -267,7 +267,6 @@
         {
           "name": "robopolice-worker",
           "properties": {
-            "cpu": "500m",
             "env": [
               {
                 "name": "ZENOH_CONNECT",
@@ -293,7 +292,6 @@
               "periodSeconds": 30,
               "timeoutSeconds": 5
             },
-            "memory": "256Mi",
             "readinessProbe": {
               "httpGet": {
                 "path": "/healthz",
@@ -310,6 +308,19 @@
                 "replicas": 1
               },
               "type": "scaler"
+            },
+            {
+              "properties": {
+                "limits": {
+                  "cpu": "500m",
+                  "memory": "256Mi"
+                },
+                "requests": {
+                  "cpu": "50m",
+                  "memory": "64Mi"
+                }
+              },
+              "type": "resource"
             }
           ],
           "type": "worker"
