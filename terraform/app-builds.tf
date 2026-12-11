@@ -46,15 +46,38 @@ locals {
     }
   }
 
-  # アプリごとのビルド設定（イメージタグ・有効フラグの重複計算を集約）
+  # アプリごとのビルド設定（イメージタグ・有効フラグ・対象アプリ名の重複計算を集約）
   app_build_configs = {
     for k, v in var.app_build_triggers : k => {
       owner             = coalesce(v.github_owner, var.github_account_name)
+      target_app        = coalesce(v.target_app, k)
       sha_image         = "${local.apps_registry_prefix}/${k}:sha-$COMMIT_SHA"
       latest_image      = "${local.apps_registry_prefix}/${k}:latest"
       enable_dev_hook   = local.velaux_webhook_access_enabled && length(v.auto_deploy_components) > 0
       enable_prod_sync  = length(v.prod_deploy_components) > 0
       enable_eager_push = (local.velaux_webhook_access_enabled && length(v.auto_deploy_components) > 0) || length(v.prod_deploy_components) > 0
+    }
+  }
+
+  # 同一 GitHub リポジトリ（例: robopolice と robopolice-worker）は 1 つの Gen 2 Repository リソースを共用する。
+  # k == target_app となるキーを代表に選び、既存 state の google_cloudbuildv2_repository.app["robopolice"] を維持する。
+  app_build_repo_id_by_key = {
+    for k, v in var.app_build_triggers :
+    k => "${coalesce(v.github_owner, var.github_account_name)}/${v.github_repo}"
+  }
+
+  app_build_repo_keys = {
+    for k, v in var.app_build_triggers : k => (
+      contains([for k2, r2 in local.app_build_repo_id_by_key : k2 if r2 == local.app_build_repo_id_by_key[k]], coalesce(v.target_app, k))
+      ? coalesce(v.target_app, k)
+      : sort([for k2, r2 in local.app_build_repo_id_by_key : k2 if r2 == local.app_build_repo_id_by_key[k]])[0]
+    )
+  }
+
+  app_build_repos = {
+    for rk in distinct(values(local.app_build_repo_keys)) : rk => {
+      owner       = coalesce(var.app_build_triggers[rk].github_owner, var.github_account_name)
+      github_repo = var.app_build_triggers[rk].github_repo
     }
   }
 
@@ -332,12 +355,12 @@ resource "google_storage_bucket_object" "sync_prod_image_script" {
 #       Google Cloud Build GitHub App へ対象リポジトリのアクセス権が付与されていること。
 # =============================================================================
 resource "google_cloudbuildv2_repository" "app" {
-  for_each = var.app_build_triggers
+  for_each = local.app_build_repos
 
   location          = var.region
   name              = "app-${each.key}"
   parent_connection = var.github_account_name
-  remote_uri        = "https://github.com/${local.app_build_configs[each.key].owner}/${each.value.github_repo}.git"
+  remote_uri        = "https://github.com/${each.value.owner}/${each.value.github_repo}.git"
 
   depends_on = [google_project_service.enabled_apis]
 }
@@ -350,9 +373,11 @@ resource "google_cloudbuild_trigger" "app_build" {
   description     = "Build ${local.app_build_configs[each.key].owner}/${each.value.github_repo} and push to Artifact Registry (apps/${each.key})"
   disabled        = each.value.disabled
   service_account = google_service_account.app_builder_sa.id
+  included_files  = length(each.value.included_files) > 0 ? each.value.included_files : null
+  ignored_files   = length(each.value.ignored_files) > 0 ? each.value.ignored_files : null
 
   repository_event_config {
-    repository = google_cloudbuildv2_repository.app[each.key].id
+    repository = google_cloudbuildv2_repository.app[local.app_build_repo_keys[each.key]].id
     push {
       branch = "^${replace(each.value.branch, ".", "\\.")}$"
     }
@@ -433,7 +458,7 @@ resource "google_cloudbuild_trigger" "app_build" {
             "SCRIPT_URI=gs://${google_storage_bucket.app_build_scripts[0].name}/${google_storage_bucket_object.notify_velaux_script[0].name}",
             "SCRIPT_SHA256=${local.build_scripts["notify_velaux"].sha256}",
             "VELAUX_HOSTNAME=${var.velaux_hostname}",
-            "VELAUX_WEBHOOK_SECRET=velaux-webhook-${each.key}",
+            "VELAUX_WEBHOOK_SECRET=velaux-webhook-${local.app_build_configs[each.key].target_app}",
             "AUTO_DEPLOY_COMPONENTS=${join(",", each.value.auto_deploy_components)}",
             "IMAGE_REF=${local.app_build_configs[each.key].sha_image}",
             "COMMIT_SHA=$COMMIT_SHA",
@@ -444,7 +469,7 @@ resource "google_cloudbuild_trigger" "app_build" {
         }
       }
 
-      # Dev 環境の起動有無に関わらず、k8s-platform 側（components/apps/<app>/base/application.yaml と _result.json）の
+      # Dev 環境の起動有無に関わらず、k8s-platform 側（components/apps/<target_app>/base/application.yaml と _result.json）の
       # イメージを :sha-$COMMIT_SHA へ更新する（prod_deploy_mode="pr" で PR 作成・更新、"direct" で main へ直接コミット）
       dynamic "step" {
         for_each = local.app_build_configs[each.key].enable_prod_sync ? [1] : []
@@ -459,7 +484,7 @@ resource "google_cloudbuild_trigger" "app_build" {
             "GITHUB_TOKEN_SECRET=${google_secret_manager_secret.static["vela-promote-github-token"].secret_id}",
             "PROJECT_ID=$PROJECT_ID",
             "PLATFORM_REPO=${var.github_platform_repo}",
-            "APP_NAME=${each.key}",
+            "APP_NAME=${local.app_build_configs[each.key].target_app}",
             "BRANCH_NAME=$BRANCH_NAME",
             "COMMIT_SHA=$COMMIT_SHA",
             "IMAGE_REF=${local.app_build_configs[each.key].sha_image}",

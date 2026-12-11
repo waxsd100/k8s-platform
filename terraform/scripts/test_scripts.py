@@ -526,6 +526,36 @@ class TestSyncProdImage(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_direct_mode_updates_real_robopolice_worker(self):
+        rp_app = (REPO_ROOT / "components/apps/robopolice/base/application.yaml").read_text(encoding="utf-8")
+        rp_base = (REPO_ROOT / "components/apps/robopolice/base/_result.json").read_text(encoding="utf-8")
+        rp_prod = (REPO_ROOT / "components/apps/robopolice/overlays/production/_result.json").read_text(encoding="utf-8")
+        files = {
+            "components/apps/robopolice/base/application.yaml": rp_app,
+            "components/apps/robopolice/base/_result.json": rp_base,
+            "components/apps/robopolice/overlays/production/_result.json": rp_prod,
+        }
+        tok = "dummy-github-pat-for-unit-test"
+        state = MockGitHubState(files)
+        httpd, port = start_mock_github(state, tok)
+        try:
+            sha = "f" * 40
+            worker_img = f"asia-northeast1-docker.pkg.dev/wax100/apps/robopolice-worker:sha-{sha}"
+            cfg = self._base_cfg(
+                commit_sha=sha,
+                image_ref=worker_img,
+                target_components=["robopolice-worker"],
+            )
+            gh = sync_prod_image.GitHubClient("waxsd100/k8s-platform", tok, api_base=f"http://127.0.0.1:{port}")
+            sync_prod_image.run_sync(cfg, gh, retry_sleep=lambda _: None)
+            self.assertEqual(len(state.ref_updates), 1)
+            blobs = "\n".join(state.blobs.values())
+            self.assertIn(worker_img, blobs)
+            self.assertIn("asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-e99548900d79aa0b9d6ae441d7121d5ac74179b7", blobs)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

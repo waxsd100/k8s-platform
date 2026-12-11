@@ -22,6 +22,17 @@
   },
   {
     "apiVersion": "v1",
+    "data": {
+      "zenoh.json5": "{\n  mode: \"router\",\n  listen: {\n    endpoints: [\"tcp/0.0.0.0:7447\"]\n  },\n  scouting: {\n    multicast: { enabled: false },\n    gossip: { enabled: false }\n  },\n  transport: {\n    shared_memory: { enabled: false }\n  },\n  plugins_loading: {\n    enabled: true\n  },\n  plugins: {\n    rest: {\n      http_port: 8000\n    },\n    storage_manager: {\n      storages: {\n        status: {\n          key_expr: \"robopolice/status/**\",\n          volume: \"memory\"\n        },\n        feed_ring: {\n          key_expr: \"robopolice/feed/slot/*\",\n          volume: \"memory\"\n        }\n      }\n    }\n  }\n}\n"
+    },
+    "kind": "ConfigMap",
+    "metadata": {
+      "name": "robopolice-zenoh-config",
+      "namespace": "prod-robopolice"
+    }
+  },
+  {
+    "apiVersion": "v1",
     "binaryData": {
       "data": "eyJjcmVhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJ1cGRhdGVUaW1lIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJuYW1lIjoicHJvZC1yb2JvcG9saWNlIiwiYWxpYXMiOiJwcm9kLXJvYm9wb2xpY2UiLCJkZXNjcmlwdGlvbiI6IkdpdE9wcyBwcm9kIGVudmlyb25tZW50IChDb25maWcgU3luYyBtYW5hZ2VkKSIsInByb2plY3QiOiJwcm9kdWN0aW9uIiwibmFtZXNwYWNlIjoicHJvZC1yb2JvcG9saWNlIiwidGFyZ2V0cyI6WyJsb2NhbC1wcm9kLXJvYm9wb2xpY2UiXX0="
     },
@@ -105,6 +116,37 @@
       "selector": {
         "app.oam.dev/component": "robopolice-app",
         "app.oam.dev/name": "robopolice"
+      },
+      "type": "ClusterIP"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {
+      "labels": {
+        "app.kubernetes.io/name": "robopolice-zenoh"
+      },
+      "name": "robopolice-zenoh",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "ports": [
+        {
+          "name": "zenoh",
+          "port": 7447,
+          "protocol": "TCP",
+          "targetPort": "zenoh"
+        },
+        {
+          "name": "rest",
+          "port": 8000,
+          "protocol": "TCP",
+          "targetPort": "rest"
+        }
+      ],
+      "selector": {
+        "app.kubernetes.io/name": "robopolice-zenoh"
       },
       "type": "ClusterIP"
     }
@@ -227,6 +269,131 @@
             }
           },
           "serviceAccountName": "cloud-sql-proxy"
+        }
+      }
+    }
+  },
+  {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "labels": {
+        "app.kubernetes.io/name": "robopolice-zenoh"
+      },
+      "name": "robopolice-zenoh",
+      "namespace": "prod-robopolice"
+    },
+    "spec": {
+      "replicas": 1,
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/name": "robopolice-zenoh"
+        }
+      },
+      "template": {
+        "metadata": {
+          "annotations": {
+            "wax100.io/backup": "false"
+          },
+          "labels": {
+            "app.kubernetes.io/name": "robopolice-zenoh"
+          }
+        },
+        "spec": {
+          "containers": [
+            {
+              "args": [
+                "-c",
+                "/etc/zenoh/zenoh.json5"
+              ],
+              "env": [
+                {
+                  "name": "HOME",
+                  "value": "/tmp"
+                }
+              ],
+              "image": "eclipse/zenoh:1.10.2@sha256:1885c59e7df9f38f73cc3ec0ba5b8efccb566b059a9ae3dd9c3095dcf760b86f",
+              "livenessProbe": {
+                "httpGet": {
+                  "path": "/robopolice/status/health",
+                  "port": "rest"
+                },
+                "periodSeconds": 30,
+                "timeoutSeconds": 5
+              },
+              "name": "zenohd",
+              "ports": [
+                {
+                  "containerPort": 7447,
+                  "name": "zenoh",
+                  "protocol": "TCP"
+                },
+                {
+                  "containerPort": 8000,
+                  "name": "rest",
+                  "protocol": "TCP"
+                }
+              ],
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/robopolice/status/health",
+                  "port": "rest"
+                },
+                "periodSeconds": 10,
+                "timeoutSeconds": 3
+              },
+              "resources": {
+                "limits": {
+                  "cpu": "250m",
+                  "memory": "192Mi"
+                },
+                "requests": {
+                  "cpu": "50m",
+                  "memory": "64Mi"
+                }
+              },
+              "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": [
+                    "ALL"
+                  ]
+                },
+                "readOnlyRootFilesystem": true
+              },
+              "volumeMounts": [
+                {
+                  "mountPath": "/etc/zenoh",
+                  "name": "config",
+                  "readOnly": true
+                },
+                {
+                  "mountPath": "/tmp",
+                  "name": "tmp"
+                }
+              ]
+            }
+          ],
+          "securityContext": {
+            "runAsGroup": 65532,
+            "runAsNonRoot": true,
+            "runAsUser": 65532,
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "volumes": [
+            {
+              "configMap": {
+                "name": "robopolice-zenoh-config"
+              },
+              "name": "config"
+            },
+            {
+              "emptyDir": {},
+              "name": "tmp"
+            }
+          ]
         }
       }
     }
@@ -469,7 +636,9 @@
                   "MESSAGE_HISTORY_DAYS": "0",
                   "PGDATABASE": "robo_police",
                   "PGUSER": "robo-police",
-                  "WEB_DASHBOARD": "true"
+                  "WEB_DASHBOARD": "true",
+                  "ZENOH_REST_URL": "http://robopolice-zenoh:8000",
+                  "ZENOH_WORKER_ENABLED": "true"
                 }
               },
               "type": "env"
@@ -507,6 +676,56 @@
             ]
           },
           "type": "statefulset"
+        },
+        {
+          "name": "robopolice-worker",
+          "properties": {
+            "cpu": "500m",
+            "env": [
+              {
+                "name": "ZENOH_CONNECT",
+                "value": "tcp/robopolice-zenoh:7447"
+              },
+              {
+                "name": "HEALTH_BIND",
+                "value": "0.0.0.0:8081"
+              },
+              {
+                "name": "RUST_LOG",
+                "value": "info"
+              }
+            ],
+            "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice-worker:latest",
+            "imagePullPolicy": "Always",
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": 8081
+              },
+              "initialDelaySeconds": 5,
+              "periodSeconds": 30,
+              "timeoutSeconds": 5
+            },
+            "memory": "256Mi",
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": 8081
+              },
+              "initialDelaySeconds": 3,
+              "periodSeconds": 10,
+              "timeoutSeconds": 3
+            }
+          },
+          "traits": [
+            {
+              "properties": {
+                "replicas": 1
+              },
+              "type": "scaler"
+            }
+          ],
+          "type": "worker"
         }
       ],
       "workflow": {

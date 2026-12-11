@@ -398,24 +398,43 @@ variable "app_build_triggers" {
     cloudbuild_filename    = optional(string)
     build_timeout          = optional(string, "1200s")
     disabled               = optional(bool, false)
+    target_app             = optional(string)
+    included_files         = optional(list(string), [])
+    ignored_files          = optional(list(string), [])
     auto_deploy_components = optional(list(string), [])
     prod_deploy_components = optional(list(string), [])
     prod_deploy_mode       = optional(string, "pr")
   }))
-  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). When cloudbuild_filename is null (default), setting auto_deploy_components calls the VelaUX custom webhook after image push to update Dev, and setting prod_deploy_components updates production manifests (components/apps/<key>/base/application.yaml and _result.json) on github_platform_repo even when Dev is not running. prod_deploy_mode controls whether updates open/update a PR (\"pr\", default) or fast-forward commit directly to main (\"direct\") for automatic rollout. Private repositories can be configured in gitignored terraform.tfvars."
+  description = "Map of application image builds managed by Cloud Build Gen 2 triggers and pushed to Artifact Registry (apps/<key>). When cloudbuild_filename is null (default), setting auto_deploy_components calls the VelaUX custom webhook after image push to update Dev, and setting prod_deploy_components updates production manifests (components/apps/<target_app or key>/base/application.yaml and _result.json) on github_platform_repo even when Dev is not running. target_app groups multi-image triggers (e.g. robopolice-worker -> robopolice) onto the shared GitHub Gen 2 repository, VelaUX webhook secret, and k8s-platform application directory. included_files / ignored_files filter push triggers by path globs. prod_deploy_mode controls whether updates open/update a PR (\"pr\", default) or fast-forward commit directly to main (\"direct\") for automatic rollout. Private repositories can be configured in gitignored terraform.tfvars."
   default = {
     robopolice = {
       github_repo            = "RoboPolice"
       branch                 = "master"
+      ignored_files          = ["worker/**"]
       auto_deploy_components = ["robopolice-app"]
       prod_deploy_components = ["robopolice-app"]
+      prod_deploy_mode       = "direct"
+    }
+    robopolice-worker = {
+      github_repo            = "RoboPolice"
+      branch                 = "master"
+      dockerfile             = "worker/Dockerfile"
+      context                = "worker"
+      target_app             = "robopolice"
+      included_files         = ["worker/**"]
+      auto_deploy_components = ["robopolice-worker"]
+      prod_deploy_components = ["robopolice-worker"]
       prod_deploy_mode       = "direct"
     }
   }
 
   validation {
-    condition     = alltrue([for k, _ in var.app_build_triggers : can(regex("^[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?$", k))])
-    error_message = "app_build_triggers のキー（アプリ名）は英小文字・数字・ハイフンのみ 1〜49 文字で指定してください。"
+    condition = alltrue([
+      for k, v in var.app_build_triggers :
+      can(regex("^[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?$", k)) &&
+      (v.target_app == null || can(regex("^[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?$", v.target_app)))
+    ])
+    error_message = "app_build_triggers のキーおよび target_app は英小文字・数字・ハイフンのみ 1〜49 文字で指定してください。"
   }
 
   validation {
@@ -438,9 +457,11 @@ variable "app_build_triggers" {
       can(regex("^[^/\\s]\\S*$", v.context)) &&
       !can(regex("(^|/)\\.\\.($|/)", v.context)) &&
       (v.cloudbuild_filename == null || (can(regex("^[^/\\s]\\S*$", v.cloudbuild_filename)) && !can(regex("(^|/)\\.\\.($|/)", v.cloudbuild_filename)))) &&
+      alltrue([for p in v.included_files : can(regex("^[^/\\s]\\S*$", p)) && !can(regex("(^|/)\\.\\.($|/)", p))]) &&
+      alltrue([for p in v.ignored_files : can(regex("^[^/\\s]\\S*$", p)) && !can(regex("(^|/)\\.\\.($|/)", p))]) &&
       can(regex("^[1-9][0-9]*s$", v.build_timeout))
     ])
-    error_message = "app_build_triggers の dockerfile / context / cloudbuild_filename は空白や親ディレクトリ参照を含まない相対パス、build_timeout は 1200s のような秒指定にしてください。"
+    error_message = "app_build_triggers の dockerfile / context / cloudbuild_filename / included_files / ignored_files は先頭スラッシュ・空白・親ディレクトリ参照を含まない相対パス、build_timeout は 1200s のような秒指定にしてください。"
   }
 
   validation {
