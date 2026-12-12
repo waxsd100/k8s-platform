@@ -198,7 +198,7 @@
                 }
               }
             ],
-            "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-f639042f0d6cc29ec7d78d6088f5e48fafb1fd46",
+            "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-c8d309703c42cd57947294c8819aa6bb26bde78a",
             "imagePullPolicy": "Always",
             "memory": "512Mi"
           },
