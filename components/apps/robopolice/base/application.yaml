@@ -108,7 +108,7 @@ spec:
               secretKeyRef:
                 key: REDIS_PASSWORD
                 name: robopolice-redis-secret
-        image: "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-c6366229b6c4cc6d37611a2ce3aa431213f85982"
+        image: "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-76cfff30ccf005fa2f55fc64a813e1aa15e44855"
         imagePullPolicy: Always
         memory: 512Mi
       traits:
