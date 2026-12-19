@@ -237,7 +237,7 @@
           "name": "robopolice-redis",
           "properties": {
             "args": [
-              "exec redis-server --requirepass \"$REDIS_PASSWORD\""
+              "exec redis-server --requirepass \"$REDIS_PASSWORD\" --save \"\" --appendonly no --maxmemory 192mb --maxmemory-policy allkeys-lru"
             ],
             "cmd": [
               "sh",
@@ -254,7 +254,7 @@
                 }
               }
             ],
-            "image": "redis:7-alpine",
+            "image": "redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
             "ports": [
               {
                 "expose": true,
@@ -262,6 +262,45 @@
               }
             ]
           },
+          "traits": [
+            {
+              "properties": {
+                "fsGroup": 1000,
+                "runAsGroup": 1000,
+                "runAsNonRoot": true,
+                "runAsUser": 999,
+                "seccompProfile": {
+                  "type": "RuntimeDefault"
+                }
+              },
+              "type": "podsecuritycontext"
+            },
+            {
+              "properties": {
+                "allowPrivilegeEscalation": false,
+                "dropCapabilities": [
+                  "ALL"
+                ],
+                "runAsGroup": 1000,
+                "runAsNonRoot": true,
+                "runAsUser": 999
+              },
+              "type": "securitycontext"
+            },
+            {
+              "properties": {
+                "limits": {
+                  "cpu": "250m",
+                  "memory": "256Mi"
+                },
+                "requests": {
+                  "cpu": "25m",
+                  "memory": "64Mi"
+                }
+              },
+              "type": "resource"
+            }
+          ],
           "type": "statefulset"
         },
         {

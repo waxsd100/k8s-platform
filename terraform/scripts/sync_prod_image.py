@@ -27,6 +27,9 @@ HTTP_TIMEOUT_SECONDS = 30
 GITHUB_API_BASE = "https://api.github.com"
 
 
+SHA256_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
 def load_config(environ=None):
     env = os.environ if environ is None else environ
     cfg = {
@@ -37,6 +40,7 @@ def load_config(environ=None):
         "branch_built": env.get("BRANCH_NAME", "").strip(),
         "commit_sha": env.get("COMMIT_SHA", "").strip(),
         "image_ref": env["IMAGE_REF"].strip(),
+        "image_digest": env.get("IMAGE_DIGEST", "").strip(),
         "build_id": env.get("BUILD_ID", "").strip(),
         "build_region": env.get("BUILD_REGION", "").strip(),
         "deploy_mode": env.get("PROD_DEPLOY_MODE", "pr").strip(),
@@ -64,10 +68,73 @@ def load_config(environ=None):
     if not image_ref or any(ch.isspace() or ch in "\"'\\" or ord(ch) < 32 for ch in image_ref):
         print(f"ERROR: Invalid IMAGE_REF: {image_ref!r}", file=sys.stderr)
         sys.exit(1)
+    if "@" in image_ref:
+        base_ref, _, inline_digest = image_ref.partition("@")
+        if not base_ref or not SHA256_DIGEST_RE.fullmatch(inline_digest):
+            print(f"ERROR: Invalid digest in IMAGE_REF: {image_ref!r}", file=sys.stderr)
+            sys.exit(1)
+    image_digest = cfg["image_digest"]
+    if image_digest:
+        if not SHA256_DIGEST_RE.fullmatch(image_digest):
+            print(f"ERROR: Invalid IMAGE_DIGEST: {image_digest!r}", file=sys.stderr)
+            sys.exit(1)
+        base_ref = image_ref.split("@", 1)[0]
+        if "@" in image_ref and image_ref.split("@", 1)[1] != image_digest:
+            print(
+                f"ERROR: Conflicting digest in IMAGE_REF ({image_ref!r}) and IMAGE_DIGEST ({image_digest!r})",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        cfg["image_ref"] = f"{base_ref}@{image_digest}"
     if not cfg["target_components"]:
         print("INFO: PROD_DEPLOY_COMPONENTS is empty; skipping production manifest update.")
         return None
     return cfg
+
+
+def resolve_image_digest(image_ref, project_id, timeout=GCLOUD_TIMEOUT_SECONDS):
+    if "@" in image_ref:
+        return image_ref
+    try:
+        res = subprocess.run(
+            [
+                "gcloud",
+                "artifacts",
+                "docker",
+                "images",
+                "describe",
+                image_ref,
+                "--project",
+                project_id,
+                "--format=value(image_summary.digest)",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError:
+        print(
+            f"WARN: gcloud CLI not found; proceeding without resolved @sha256 digest for {image_ref}",
+            file=sys.stderr,
+        )
+        return image_ref
+    except subprocess.TimeoutExpired:
+        print(f"ERROR: Timed out resolving Artifact Registry digest for '{image_ref}' after {timeout}s", file=sys.stderr)
+        sys.exit(1)
+
+    if res.returncode != 0:
+        err = (res.stderr or "").strip()
+        print(f"ERROR: Failed to resolve Artifact Registry digest for '{image_ref}': {err}", file=sys.stderr)
+        sys.exit(1)
+
+    digest = (res.stdout or "").strip()
+    if not SHA256_DIGEST_RE.fullmatch(digest):
+        print(
+            f"ERROR: Artifact Registry returned invalid sha256 digest for '{image_ref}': {digest!r}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return f"{image_ref}@{digest}"
 
 
 def read_github_token(secret_name, project_id, timeout=GCLOUD_TIMEOUT_SECONDS):
@@ -637,6 +704,7 @@ def main():
     token = read_github_token(cfg["secret_name"], cfg["project_id"])
     if token is None:
         sys.exit(0)
+    cfg["image_ref"] = resolve_image_digest(cfg["image_ref"], cfg["project_id"])
     gh = GitHubClient(cfg["platform_repo"], token)
     run_sync(cfg, gh)
 

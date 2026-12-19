@@ -77790,6 +77790,11 @@
         "apiGroup": "rbac.authorization.k8s.io",
         "kind": "User",
         "name": "wax100-prod"
+      },
+      {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "User",
+        "name": "claude-readonly@wax100.iam.gserviceaccount.com"
       }
     ]
   },
@@ -79322,20 +79327,24 @@
       },
       "validations": [
         {
-          "expression": "!(\n\n  request.operation == 'DELETE' &&\n  request.resource.group == '' &&\n  request.resource.resource == 'namespaces' &&\n  variables.reqSubResource == '' &&\n  (\n    variables.targetName in ['infra', 'kyverno', 'headlamp', 'resource-group-system'] ||\n    variables.targetName.startsWith('kube-') ||\n    variables.targetName.startsWith('gke-') ||\n    variables.targetName.startsWith('gmp-') ||\n    variables.targetName.startsWith('config-management-')\n  )\n)",
-          "message": "Headlamp から基盤システム Namespace（infra / kyverno / headlamp / kube-* / config-management-* 等）自体を 削除することはできません。"
+          "expression": "!(\n\n  request.operation == 'DELETE' &&\n  request.resource.group == '' &&\n  request.resource.resource == 'namespaces' &&\n  variables.reqSubResource == '' &&\n  (\n    variables.targetName in [\n      'infra',\n      'kyverno',\n      'headlamp',\n      'resource-group-system',\n      'external-secrets',\n      'vela-system',\n      'velaux-store',\n      'reloader',\n      'dev-access'\n    ] ||\n    variables.targetName.startsWith('kube-') ||\n    variables.targetName.startsWith('gke-') ||\n    variables.targetName.startsWith('gmp-') ||\n    variables.targetName.startsWith('config-management-')\n  )\n)",
+          "message": "Headlamp から基盤システム Namespace（infra / kyverno / headlamp / external-secrets / vela-system / velaux-store / kube-* / config-management-* 等）自体を削除することはできません。"
+        },
+        {
+          "expression": "!(\n\n  request.operation in ['CREATE', 'UPDATE'] &&\n  request.resource.group == '' &&\n  request.resource.resource == 'secrets' &&\n  variables.reqSubResource == '' &&\n  (\n    (object != null && type(object) == type({}) && has(object.type) && object.type == 'kubernetes.io/service-account-token') ||\n    (oldObject != null && type(oldObject) == type({}) && has(oldObject.type) && oldObject.type == 'kubernetes.io/service-account-token')\n  )\n)",
+          "message": "Headlamp から ServiceAccount トークン型 Secret（kubernetes.io/service-account-token）を作成・更新することはできません。"
         },
         {
           "expression": "!variables.isControlPlaneNamespace || (request.operation == 'DELETE' && request.resource.group == '' && request.resource.resource == 'pods' && variables.reqSubResource == '') || (request.operation == 'CONNECT' && request.resource.group == '' && request.resource.resource == 'pods' && variables.reqSubResource == 'portforward') || variables.isAllowedRootSyncAnnotationUpdate",
-          "message": "制御プレーン Namespace（kube-* / config-management-* / kyverno 等）では、Pod の再起動（DELETE）・ port-forward・RootSync のアノテーション更新のみ Headlamp から実行できます。定義変更は Git で行ってください。"
+          "message": "制御プレーン Namespace（kube-* / config-management-* / kyverno / external-secrets / vela-system / velaux-store 等）では、Pod の再起動（DELETE）・port-forward・RootSync のアノテーション更新のみ Headlamp から実行できます。定義変更は Git で行ってください。"
         },
         {
-          "expression": "variables.reqNs != 'infra' || !(\n\n  (request.resource.group == 'apps' && request.resource.resource == 'deployments' && variables.targetName == 'rest-server') ||\n  (request.resource.group == '' && request.resource.resource == 'services' && variables.targetName == 'rest-server') ||\n  (request.resource.group == 'networking.k8s.io' && request.resource.resource == 'networkpolicies' && variables.targetName == 'rest-server-ingress') ||\n  (request.resource.group == 'batch' && request.resource.resource == 'cronjobs' && variables.targetName == 'backup-watchdog') ||\n  (\n    request.resource.group == 'batch' &&\n    request.resource.resource == 'cronjobs' &&\n    variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance'] &&\n    !variables.isBackupCronJobSuspendOnlyUpdate\n  ) ||\n  (request.resource.group == '' && request.resource.resource == 'secrets' && variables.targetName in ['restic-client', 'rest-server-htpasswd']) ||\n  (request.resource.group == 'external-secrets.io' && request.resource.resource == 'externalsecrets' && variables.targetName == 'restic-secrets') ||\n  (request.resource.group == '' && request.resource.resource == 'configmaps' && (variables.targetName == 'restic-config' || variables.targetName.startsWith('backup-scripts'))) ||\n  (request.resource.group == '' && request.resource.resource == 'serviceaccounts' && variables.targetName in ['restic-rest-server', 'restic-maintenance', 'db-backup', 'manifest-backup', 'pvc-backup', 'pvc-backup-mover', 'backup-watchdog'])\n)",
-          "message": "バックアップ基盤（rest-server / backup-watchdog / restic 認証情報・設定・専用 SA）を Headlamp から変更・削除することはできません （バックアップ 4 CronJob は一時停止・再開〔spec.suspend〕と Spawn Job、Pod は再起動〔DELETE〕のみ可能です）。"
+          "expression": "variables.reqNs != 'infra' || !(\n\n  (request.resource.group == 'apps' && request.resource.resource == 'deployments' && variables.targetName == 'rest-server') ||\n  (request.resource.group == '' && request.resource.resource == 'services' && variables.targetName == 'rest-server') ||\n  (\n    request.resource.group == 'networking.k8s.io' &&\n    request.resource.resource == 'networkpolicies' &&\n    variables.targetName in [\n      'rest-server-ingress',\n      'backrest-ingress-from-tunnel-only',\n      'backrest-and-mover-egress',\n      'manifest-backup-egress',\n      'rest-server-egress',\n      'db-backup-egress',\n      'pvc-backup-egress',\n      'restic-maintenance-egress',\n      'backup-watchdog-egress',\n      'vela-promote-egress-restrict'\n    ]\n  ) ||\n  (request.resource.group == 'batch' && request.resource.resource == 'cronjobs' && variables.targetName == 'backup-watchdog') ||\n  (\n    request.resource.group == 'batch' &&\n    request.resource.resource == 'cronjobs' &&\n    variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance', 'vela-promote'] &&\n    !variables.isBackupCronJobSuspendOnlyUpdate\n  ) ||\n  (request.resource.group == '' && request.resource.resource == 'secrets' && variables.targetName in ['restic-client', 'rest-server-htpasswd', 'vela-promote']) ||\n  (request.resource.group == 'external-secrets.io' && request.resource.resource == 'externalsecrets' && variables.targetName in ['restic-secrets', 'vela-promote']) ||\n  (request.resource.group == '' && request.resource.resource == 'configmaps' && (variables.targetName == 'restic-config' || variables.targetName.startsWith('backup-scripts') || variables.targetName.startsWith('vela-promote-scripts'))) ||\n  (request.resource.group == '' && request.resource.resource == 'serviceaccounts' && variables.targetName in ['restic-rest-server', 'restic-maintenance', 'db-backup', 'manifest-backup', 'pvc-backup', 'pvc-backup-mover', 'backup-watchdog', 'vela-promote'])\n)",
+          "message": "バックアップ基盤（rest-server / backup-watchdog / restic 認証情報・設定・NetworkPolicy・専用 SA）および vela-promote の認証情報・スクリプトを Headlamp から変更・削除することはできません （CronJob は一時停止・再開〔spec.suspend〕と Spawn Job、Pod は再起動〔DELETE〕のみ可能です）。"
         },
         {
-          "expression": "variables.reqNs != 'infra' || (\n\n  !(\n    request.operation == 'CREATE' &&\n    request.resource.group == 'batch' &&\n    request.resource.resource == 'jobs' &&\n    object != null && type(object) == type({}) &&\n    has(object.metadata) && type(object.metadata) == type({}) &&\n    has(object.metadata.ownerReferences) && type(object.metadata.ownerReferences) == list &&\n    object.metadata.ownerReferences.exists(o, o != null && type(o) == type({}) && has(o.name) && o.name == 'backup-watchdog')\n  ) &&\n  (\n    variables.isSpawnedFromProtectedBackupCronJob ||\n    variables.workloadPodSpec == null ||\n    (\n      !(\n        has(variables.workloadPodSpec.serviceAccountName) &&\n        type(variables.workloadPodSpec.serviceAccountName) == string &&\n        variables.workloadPodSpec.serviceAccountName in [\n          'restic-rest-server',\n          'restic-maintenance',\n          'db-backup',\n          'manifest-backup',\n          'pvc-backup',\n          'pvc-backup-mover',\n          'backup-watchdog'\n        ]\n      ) &&\n      !(\n        has(variables.workloadPodSpec.serviceAccount) &&\n        type(variables.workloadPodSpec.serviceAccount) == string &&\n        variables.workloadPodSpec.serviceAccount in [\n          'restic-rest-server',\n          'restic-maintenance',\n          'db-backup',\n          'manifest-backup',\n          'pvc-backup',\n          'pvc-backup-mover',\n          'backup-watchdog'\n        ]\n      ) &&\n      !(\n        has(variables.workloadPodSpec.volumes) &&\n        type(variables.workloadPodSpec.volumes) == list &&\n        variables.workloadPodSpec.volumes.exists(v,\n          v != null && type(v) == type({}) &&\n          has(v.csi) && type(v.csi) == type({}) &&\n          has(v.csi.driver) && v.csi.driver == 'gcsfuse.csi.storage.gke.io'\n        )\n      )\n    )\n  ) &&\n  !(\n    request.resource.group == '' &&\n    request.resource.resource == 'pods' &&\n    variables.reqSubResource in ['exec', 'attach', 'ephemeralcontainers'] &&\n    (\n      variables.targetName.startsWith('rest-server-') ||\n      variables.targetName.startsWith('restic-maintenance-') ||\n      variables.targetName.startsWith('db-backup-') ||\n      variables.targetName.startsWith('manifest-backup-') ||\n      variables.targetName.startsWith('pvc-backup-') ||\n      variables.targetName.startsWith('pvcb-') ||\n      variables.targetName.startsWith('backup-watchdog-')\n    )\n  )\n)",
-          "message": "infra Namespace でバックアップ専用 SA・GCS FUSE リポジトリボリュームを直接使うワークロードの作成や、 バックアップ用 Pod（rest-server / restic-maintenance / db-backup / pvc-backup / pvcb / backup-watchdog 等）への exec / attach / ephemeralcontainers は禁止されています。"
+          "expression": "variables.reqNs != 'infra' || (\n\n  !(\n    request.operation == 'CREATE' &&\n    request.resource.group == 'batch' &&\n    request.resource.resource == 'jobs' &&\n    object != null && type(object) == type({}) &&\n    has(object.metadata) && type(object.metadata) == type({}) &&\n    has(object.metadata.ownerReferences) && type(object.metadata.ownerReferences) == list &&\n    object.metadata.ownerReferences.exists(o, o != null && type(o) == type({}) && has(o.name) && o.name == 'backup-watchdog')\n  ) &&\n  (\n    variables.isSpawnedFromProtectedBackupCronJob ||\n    variables.workloadPodSpec == null ||\n    (\n      !(\n        has(variables.workloadPodSpec.serviceAccountName) &&\n        type(variables.workloadPodSpec.serviceAccountName) == string &&\n        variables.workloadPodSpec.serviceAccountName in [\n          'restic-rest-server',\n          'restic-maintenance',\n          'db-backup',\n          'manifest-backup',\n          'pvc-backup',\n          'pvc-backup-mover',\n          'backup-watchdog',\n          'vela-promote'\n        ]\n      ) &&\n      !(\n        has(variables.workloadPodSpec.serviceAccount) &&\n        type(variables.workloadPodSpec.serviceAccount) == string &&\n        variables.workloadPodSpec.serviceAccount in [\n          'restic-rest-server',\n          'restic-maintenance',\n          'db-backup',\n          'manifest-backup',\n          'pvc-backup',\n          'pvc-backup-mover',\n          'backup-watchdog',\n          'vela-promote'\n        ]\n      ) &&\n      !(\n        has(variables.workloadPodSpec.volumes) &&\n        type(variables.workloadPodSpec.volumes) == list &&\n        variables.workloadPodSpec.volumes.exists(v,\n          v != null && type(v) == type({}) &&\n          has(v.csi) && type(v.csi) == type({}) &&\n          has(v.csi.driver) && v.csi.driver == 'gcsfuse.csi.storage.gke.io'\n        )\n      )\n    )\n  ) &&\n  !(\n    request.resource.group == '' &&\n    request.resource.resource == 'pods' &&\n    variables.reqSubResource in ['exec', 'attach', 'ephemeralcontainers'] &&\n    (\n      variables.targetName.startsWith('rest-server-') ||\n      variables.targetName.startsWith('restic-maintenance-') ||\n      variables.targetName.startsWith('db-backup-') ||\n      variables.targetName.startsWith('manifest-backup-') ||\n      variables.targetName.startsWith('pvc-backup-') ||\n      variables.targetName.startsWith('pvcb-') ||\n      variables.targetName.startsWith('backup-watchdog-') ||\n      variables.targetName.startsWith('vela-promote-')\n    )\n  )\n)",
+          "message": "infra Namespace でバックアップ・vela-promote 専用 SA や GCS FUSE リポジトリボリュームを直接使うワークロードの作成、 および保護対象 Pod（rest-server / restic-maintenance / db-backup / pvc-backup / pvcb / backup-watchdog / vela-promote）への exec / attach / ephemeralcontainers は禁止されています。"
         }
       ],
       "variables": [
@@ -79364,7 +79373,7 @@
           "name": "targetName"
         },
         {
-          "expression": "variables.reqNs in ['kyverno', 'resource-group-system'] || variables.reqNs.startsWith('kube-') || variables.reqNs.startsWith('gke-') || variables.reqNs.startsWith('gmp-') || variables.reqNs.startsWith('config-management-')",
+          "expression": "variables.reqNs in [\n\n  'kyverno',\n  'resource-group-system',\n  'external-secrets',\n  'vela-system',\n  'velaux-store',\n  'reloader',\n  'headlamp',\n  'dev-access'\n] || variables.reqNs.startsWith('kube-') || variables.reqNs.startsWith('gke-') || variables.reqNs.startsWith('gmp-') || variables.reqNs.startsWith('config-management-')",
           "name": "isControlPlaneNamespace"
         },
         {
@@ -79372,11 +79381,11 @@
           "name": "isAllowedRootSyncAnnotationUpdate"
         },
         {
-          "expression": "request.operation == 'UPDATE' && variables.reqSubResource == '' && request.resource.group == 'batch' && request.resource.resource == 'cronjobs' && variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance'] && object != null && type(object) == type({}) && oldObject != null && type(oldObject) == type({}) && has(object.spec) && type(object.spec) == type({}) && has(oldObject.spec) && type(oldObject.spec) == type({}) && object.spec.all(k, k == 'suspend' || (k in oldObject.spec && object.spec[k] == oldObject.spec[k])) && oldObject.spec.all(k, k == 'suspend' || k in object.spec) && (has(object.metadata) && has(object.metadata.labels) ? object.metadata.labels : {}) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&\n(has(object.metadata) && has(object.metadata.annotations) ? object.metadata.annotations : {}) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}) &&\n(has(object.metadata) && has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&\n(has(object.metadata) && has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])",
+          "expression": "request.operation == 'UPDATE' && variables.reqSubResource == '' && request.resource.group == 'batch' && request.resource.resource == 'cronjobs' && variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance', 'vela-promote'] && object != null && type(object) == type({}) && oldObject != null && type(oldObject) == type({}) && has(object.spec) && type(object.spec) == type({}) && has(oldObject.spec) && type(oldObject.spec) == type({}) && object.spec.all(k, k == 'suspend' || (k in oldObject.spec && object.spec[k] == oldObject.spec[k])) && oldObject.spec.all(k, k == 'suspend' || k in object.spec) && (has(object.metadata) && has(object.metadata.labels) ? object.metadata.labels : {}) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&\n(has(object.metadata) && has(object.metadata.annotations) ? object.metadata.annotations : {}) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}) &&\n(has(object.metadata) && has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&\n(has(object.metadata) && has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==\n\n  (has(oldObject.metadata) && has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])",
           "name": "isBackupCronJobSuspendOnlyUpdate"
         },
         {
-          "expression": "request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'batch' && request.resource.resource == 'jobs' && object != null && type(object) == type({}) && has(object.metadata) && type(object.metadata) == type({}) && has(object.metadata.ownerReferences) && type(object.metadata.ownerReferences) == list && object.metadata.ownerReferences.exists(o,\n\n  o != null && type(o) == type({}) &&\n  has(o.kind) && o.kind == 'CronJob' &&\n  has(o.name) && o.name in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance']\n)",
+          "expression": "request.operation == 'CREATE' && variables.reqSubResource == '' && request.resource.group == 'batch' && request.resource.resource == 'jobs' && object != null && type(object) == type({}) && has(object.metadata) && type(object.metadata) == type({}) && has(object.metadata.ownerReferences) && type(object.metadata.ownerReferences) == list && object.metadata.ownerReferences.exists(o,\n\n  o != null && type(o) == type({}) &&\n  has(o.kind) && o.kind == 'CronJob' &&\n  has(o.name) && o.name in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance', 'vela-promote']\n)",
           "name": "isSpawnedFromProtectedBackupCronJob"
         },
         {
@@ -80551,7 +80560,7 @@
     "metadata": {
       "annotations": {
         "policies.kyverno.io/category": "Multi-Tenancy",
-        "policies.kyverno.io/description": "kubectl のコンテキスト wax100-dev に Dev Namespace（usage.oam.dev/runtime=target）での edit RoleBinding を、 wax100-dev / wax100-prod にアプリ Namespace（prod-* / Dev、velaux-store 除外）での ConfigMap 読取 RoleBinding を生成する。",
+        "policies.kyverno.io/description": "kubectl のコンテキスト wax100-dev に Dev Namespace（usage.oam.dev/runtime=target）での edit RoleBinding を、 wax100-dev / wax100-prod / claude-readonly にアプリ Namespace（prod-* / Dev、velaux-store 除外）での ConfigMap 読取 RoleBinding を生成する。",
         "policies.kyverno.io/title": "Grant wax100 contexts scoped edit and ConfigMap view on app namespaces"
       },
       "name": "environment-access"
@@ -80681,6 +80690,11 @@
                   "apiGroup": "rbac.authorization.k8s.io",
                   "kind": "User",
                   "name": "wax100-prod"
+                },
+                {
+                  "apiGroup": "rbac.authorization.k8s.io",
+                  "kind": "User",
+                  "name": "claude-readonly@wax100.iam.gserviceaccount.com"
                 }
               ]
             },
@@ -81005,7 +81019,8 @@
                             }
                           ],
                           "matchLabels": {
-                            "usage.oam.dev/runtime": "target"
+                            "usage.oam.dev/runtime": "target",
+                            "wax100.io/cross-dev-access": "true"
                           }
                         }
                       }
@@ -81372,7 +81387,7 @@
             {
               "name": "isBackupCronJobOwner",
               "variable": {
-                "jmesPath": "contains(`[\"db-backup\", \"manifest-backup\", \"pvc-backup\", \"restic-maintenance\"]`, owner.name || '')"
+                "jmesPath": "contains(`[\"db-backup\", \"manifest-backup\", \"pvc-backup\", \"restic-maintenance\", \"vela-promote\"]`, owner.name || '')"
               }
             },
             {
@@ -81475,7 +81490,7 @@
               }
             },
             "failureAction": "Enforce",
-            "message": "バックアップの CronJob（db-backup / manifest-backup / pvc-backup / restic-maintenance）を 持ち主とする Job は、CronJob の jobTemplate と同一の「Spawn Job」のみ作成できます。"
+            "message": "保護対象 CronJob（db-backup / manifest-backup / pvc-backup / restic-maintenance / vela-promote）を 持ち主とする Job は、CronJob の jobTemplate と同一の「Spawn Job」のみ作成できます。"
           }
         },
         {
@@ -81490,7 +81505,8 @@
                     "db-backup",
                     "manifest-backup",
                     "pvc-backup",
-                    "restic-maintenance"
+                    "restic-maintenance",
+                    "vela-promote"
                   ],
                   "namespaces": [
                     "infra"
@@ -81536,7 +81552,7 @@
               }
             },
             "failureAction": "Enforce",
-            "message": "バックアップ 4 CronJob で Headlamp から変えられるのは一時停止・再開（spec.suspend）だけです。 スケジュールや中身・メタデータ（labels / annotations / ownerReferences / finalizers）は Git で変えてください。"
+            "message": "保護対象 CronJob（バックアップ 4 本および vela-promote）で Headlamp から変えられるのは一時停止・再開（spec.suspend）だけです。 スケジュールや中身・メタデータ（labels / annotations / ownerReferences / finalizers）は Git で変えてください。"
           }
         },
         {
@@ -81583,14 +81599,15 @@
                       "manifest-backup",
                       "pvc-backup",
                       "pvc-backup-mover",
-                      "backup-watchdog"
+                      "backup-watchdog",
+                      "vela-promote"
                     ]
                   }
                 ]
               }
             },
             "failureAction": "Enforce",
-            "message": "バックアップ専用 ServiceAccount で動作する Pod（rest-server / restic-maintenance / db-backup / manifest-backup / pvc-backup / backup-watchdog）へ Headlamp から exec / attach することはできません。"
+            "message": "保護対象 ServiceAccount で動作する Pod（rest-server / restic-maintenance / db-backup / manifest-backup / pvc-backup / backup-watchdog / vela-promote）へ Headlamp から exec / attach することはできません。"
           }
         }
       ],
@@ -83392,6 +83409,145 @@
               }
             ]
           },
+          "mutate": {
+            "patchStrategicMerge": {
+              "spec": {
+                "+(automountServiceAccountToken)": false
+              }
+            }
+          },
+          "name": "default-disable-default-sa-token",
+          "preconditions": {
+            "all": [
+              {
+                "key": "{{ request.object.spec.serviceAccountName || 'default' }}",
+                "operator": "Equals",
+                "value": "default"
+              }
+            ]
+          }
+        },
+        {
+          "exclude": {
+            "any": [
+              {
+                "resources": {
+                  "namespaces": [
+                    "kube-system",
+                    "kube-node-lease",
+                    "kube-public",
+                    "gke-*",
+                    "gmp-system",
+                    "gmp-public",
+                    "config-management-system",
+                    "config-management-monitoring",
+                    "resource-group-system",
+                    "infra",
+                    "external-secrets",
+                    "kyverno",
+                    "reloader",
+                    "headlamp",
+                    "vela-system",
+                    "velaux-store"
+                  ]
+                }
+              }
+            ]
+          },
+          "match": {
+            "any": [
+              {
+                "resources": {
+                  "kinds": [
+                    "Pod"
+                  ],
+                  "operations": [
+                    "CREATE"
+                  ]
+                }
+              }
+            ]
+          },
+          "mutate": {
+            "patchStrategicMerge": {
+              "spec": {
+                "+(securityContext)": {
+                  "+(seccompProfile)": {
+                    "+(type)": "RuntimeDefault"
+                  }
+                },
+                "=(initContainers)": [
+                  {
+                    "(name)": "*",
+                    "+(securityContext)": {
+                      "+(allowPrivilegeEscalation)": false,
+                      "+(capabilities)": {
+                        "+(drop)": [
+                          "NET_RAW"
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "containers": [
+                  {
+                    "(name)": "*",
+                    "+(securityContext)": {
+                      "+(allowPrivilegeEscalation)": false,
+                      "+(capabilities)": {
+                        "+(drop)": [
+                          "NET_RAW"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "name": "default-container-security-context"
+        },
+        {
+          "exclude": {
+            "any": [
+              {
+                "resources": {
+                  "namespaces": [
+                    "kube-system",
+                    "kube-node-lease",
+                    "kube-public",
+                    "gke-*",
+                    "gmp-system",
+                    "gmp-public",
+                    "config-management-system",
+                    "config-management-monitoring",
+                    "resource-group-system",
+                    "infra",
+                    "external-secrets",
+                    "kyverno",
+                    "reloader",
+                    "headlamp",
+                    "vela-system",
+                    "velaux-store"
+                  ]
+                }
+              }
+            ]
+          },
+          "match": {
+            "any": [
+              {
+                "resources": {
+                  "kinds": [
+                    "Pod"
+                  ],
+                  "operations": [
+                    "CREATE"
+                  ]
+                }
+              }
+            ]
+          },
           "name": "deny-pod-nodename",
           "validate": {
             "failureAction": "Enforce",
@@ -84604,6 +84760,94 @@
       "podSelector": {},
       "policyTypes": [
         "Ingress"
+      ]
+    }
+  },
+  {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "metadata": {
+      "name": "kyverno-egress-restrict",
+      "namespace": "kyverno"
+    },
+    "spec": {
+      "egress": [
+        {
+          "ports": [
+            {
+              "port": 443,
+              "protocol": "TCP"
+            }
+          ],
+          "to": [
+            {
+              "ipBlock": {
+                "cidr": "172.16.0.0/28"
+              }
+            }
+          ]
+        },
+        {
+          "ports": [
+            {
+              "port": 53,
+              "protocol": "UDP"
+            },
+            {
+              "port": 53,
+              "protocol": "TCP"
+            }
+          ],
+          "to": [
+            {
+              "namespaceSelector": {
+                "matchLabels": {
+                  "kubernetes.io/metadata.name": "kube-system"
+                }
+              },
+              "podSelector": {
+                "matchLabels": {
+                  "k8s-app": "kube-dns"
+                }
+              }
+            },
+            {
+              "ipBlock": {
+                "cidr": "169.254.169.254/32"
+              }
+            },
+            {
+              "ipBlock": {
+                "cidr": "169.254.20.10/32"
+              }
+            }
+          ]
+        },
+        {
+          "ports": [
+            {
+              "port": 443,
+              "protocol": "TCP"
+            }
+          ],
+          "to": [
+            {
+              "ipBlock": {
+                "cidr": "0.0.0.0/0",
+                "except": [
+                  "10.0.0.0/8",
+                  "172.16.0.0/12",
+                  "192.168.0.0/16",
+                  "169.254.0.0/16"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "podSelector": {},
+      "policyTypes": [
+        "Egress"
       ]
     }
   },

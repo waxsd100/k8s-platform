@@ -14,9 +14,11 @@ cloudflare_zone_id = "<Cloudflare のゾーン ID>"
 # Cloudflare Zero Trust のチーム名（<チーム名>.cloudflareaccess.com の先頭部分）。
 cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 
-# ゾーンの HTTPS 転送・TLS 1.2・HSTS を Terraform で管理する（既定で有効）。
+# ゾーンの SSL/TLS モード（strict）・HTTPS 転送・TLS 1.2・HSTS（includeSubDomains 既定 true）を Terraform で管理する（既定で有効）。
 # ゾーン全体に効くので、同じゾーンで HTTP だけのサイトがあるときや、API トークンに Zone Settings: Edit が無いときだけ false にする。
-# cloudflare_manage_zone_security = false
+# cloudflare_manage_zone_security    = false
+# cloudflare_ssl_mode                = "strict"
+# cloudflare_hsts_include_subdomains = true
 
 # 以下は必要なときだけ外して使います。
 
@@ -38,12 +40,12 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 
 # アプリ用 Cloud Build トリガーを追加・上書きする場合（既定は robopolice と robopolice-worker が登録済み）。
 # Private リポジトリ名など公開リポジトリに書きたくないアプリはここ（gitignored）へ追記する。
-# - target_app: 複数コンポーネントを 1 つの VelaUX アプリ／Gen 2 Repository にまとめる場合に指定（省略時はキー名）
+# - target_app: 複数コンポーネントを 1 つの VelaUX アプリ／Gen 2 Repository／専用ビルダー SA にまとめる場合に指定（省略時はキー名）
 # - included_files / ignored_files: ビルドトリガーを発火する変更パスのフィルタ（例: ["worker/**"]）
 # - auto_deploy_components: ビルド完了後に VelaUX の custom Webhook を呼び出し、Dev 環境を自動再デプロイ
 #   （Secret Manager の velaux-webhook-<target_app または キー> へ VelaUX トリガーのトークン登録が必要）
 # - prod_deploy_components: ビルド完了後に k8s-platform（components/apps/<target_app または キー>/base/application.yaml と
-#   _result.json）の本番イメージを :sha-<commit> へ更新（Dev が停止中でも動作。既存の vela-promote-github-token を共用）
+#   _result.json）の本番イメージを :sha-<commit>@sha256:<digest> へ更新（Dev が停止中でも動作。既存の vela-promote-github-token を共用）
 # - prod_deploy_mode: "pr"（既定: ローリング PR chore/bump-<アプリキー>-image を作成・更新）または
 #   "direct"（PR を作らず main へ fast-forward コミットして Config Sync で自動反映）
 # NOTE: ここで定義すると variables.tf の既定値を上書きするため、robopolice / robopolice-worker も残す場合は併記すること。
@@ -54,7 +56,7 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 #     ignored_files          = ["worker/**"]
 #     auto_deploy_components = ["robopolice-app"]
 #     prod_deploy_components = ["robopolice-app"]
-#     prod_deploy_mode       = "direct"
+#     prod_deploy_mode       = "pr"
 #   }
 #   robopolice-worker = {
 #     github_repo            = "RoboPolice"
@@ -65,7 +67,7 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 #     included_files         = ["worker/**"]
 #     auto_deploy_components = ["robopolice-worker"]
 #     prod_deploy_components = ["robopolice-worker"]
-#     prod_deploy_mode       = "direct"
+#     prod_deploy_mode       = "pr"
 #   }
 #   my-private-app = {
 #     github_repo            = "my-private-app"
@@ -78,13 +80,15 @@ cloudflare_access_team_name = "<Cloudflare Zero Trust のチーム名>"
 
 # 既存 Cloud SQL へ Auth Proxy で接続する本番アプリ一覧（既定は ["robopolice"]）。
 # prod-<app>/cloud-sql-proxy ServiceAccount に Workload Identity 経由で roles/cloudsql.client を付与する。
-# cloud_sql_client_apps = ["robopolice"]
+# cloud_sql_app_instances を指定すると、対象 Cloud SQL インスタンスへの IAM Condition でさらに絞り込める。
+# cloud_sql_client_apps   = ["robopolice"]
+# cloud_sql_app_instances = { robopolice = ["wax100-db"] }
 
 # Cloudflare Access + cloudflared JWT 検証で保護するアプリ一覧（既定は robopolice のみ登録済み）。
 # - hostname 省略時は "<アプリキー>.<apps_domain>" を自動使用
 # - protect_dev = true を付けると "dev-<アプリキー>.<apps_domain>" も同一ポリシー＆同一 bypass_paths で自動保護
 # - allowed_emails 省略時は platform_admin_emails を共有（個別指定すれば専用ポリシーを作成）
-# - bypass_paths は完全一致 ("/youtube/websub") と前方一致 ("/webhooks/*") に対応
+# - bypass_paths は完全一致 ("/youtube/websub") と前方一致 ("/webhooks/*"。cloudflared 側で [A-Za-z0-9/_-]* に制限し .. 等を拒否) に対応
 # NOTE: ここで定義すると variables.tf の既定値を上書きするため、robopolice も残す場合は併記すること。
 # access_protected_apps = {
 #   robopolice = {

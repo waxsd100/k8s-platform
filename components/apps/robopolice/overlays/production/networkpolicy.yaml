@@ -1,0 +1,246 @@
+# =============================================================================
+# prod-robopolice Namespace 内の最小権限 Egress / Ingress NetworkPolicy
+#
+# Kyverno (environment-isolation) が Namespace 単位の着信境界を生成するが、
+# 同一 Namespace 内の横移動や侵害時の内部 VPC・GKE メタデータサーバ (169.254.169.254:80)・
+# Kubernetes API (172.16.0.0/28:443) への到達を防ぐため、各コンポーネントの外向き通信を最小化する:
+#   - robopolice-zenoh   : 外向き通信は DNS のみ（着信のみ受ける内部ルーター）
+#   - robopolice-redis   : 外向き通信は DNS のみ
+#   - cloud-sql-proxy    : DNS・GKE Workload Identity メタデータ (169.254.169.254:80)・
+#                          Google Cloud SQL API (443) / Auth Proxy データプレーン (3307) のみ
+#   - robopolice-worker  : robopolice-zenoh:7447・DNS・外部 HTTPS (443、RFC1918/リンクローカル除外) のみ
+#   - robopolice-app     : robopolice-redis:6379・cloud-sql-proxy:5432/15432・robopolice-zenoh:8000・
+#                          DNS・外部 HTTP/HTTPS (80/443、RFC1918/リンクローカル除外) のみ
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: robopolice-zenoh-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: robopolice-zenoh
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: robopolice-redis-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.oam.dev/component: robopolice-redis
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: robopolice-cloud-sql-proxy-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cloud-sql-proxy
+  policyTypes:
+    - Egress
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # GKE Workload Identity メタデータサーバ (cloud-sql-proxy 専用 SA のトークン取得のみ)
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+    # Cloud SQL Admin API (443: RFC1918 / リンクローカル除外)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    # Cloud SQL Auth Proxy データプレーン (3307: Pod CIDR / Control Plane CIDR / リンクローカル除外)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.4.0.0/14
+              - 172.16.0.0/28
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 3307
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: robopolice-worker-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.oam.dev/component: robopolice-worker
+  policyTypes:
+    - Egress
+  egress:
+    # 内部 Zenoh ルーター (TCP 7447 のみ)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: robopolice-zenoh
+      ports:
+        - protocol: TCP
+          port: 7447
+    # DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Discord CDN アバター取得等の外部 HTTPS (RFC1918 / メタデータサーバ除外)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: robopolice-app-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.oam.dev/component: robopolice-app
+  policyTypes:
+    - Egress
+  egress:
+    # Redis
+    - to:
+        - podSelector:
+            matchLabels:
+              app.oam.dev/component: robopolice-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    # Cloud SQL Auth Proxy (Service 5432 -> Pod 15432)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloud-sql-proxy
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 15432
+    # Zenoh REST API (TCP 8000)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: robopolice-zenoh
+      ports:
+        - protocol: TCP
+          port: 8000
+    # DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Discord API/Gateway・Cloudflare AI Gateway・YouTube・外部 URL 取得 (RFC1918 / メタデータサーバ除外)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443

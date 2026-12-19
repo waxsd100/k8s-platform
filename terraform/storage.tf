@@ -24,6 +24,13 @@ resource "google_storage_bucket" "main" {
     retention_duration_seconds = var.bucket_soft_delete_days * 86400
   }
 
+  dynamic "retention_policy" {
+    for_each = var.backup_retention_days > 0 ? [var.backup_retention_days] : []
+    content {
+      retention_period = retention_policy.value * 86400
+    }
+  }
+
   # 中身があるうちは terraform destroy で消さない（バックアップごと消す事故を防ぐ）
   force_destroy = false
 

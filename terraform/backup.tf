@@ -100,6 +100,7 @@ resource "google_secret_manager_secret" "restic_rest_server_password" {
 }
 
 resource "google_secret_manager_secret_version" "restic_rest_server_password" {
-  secret      = google_secret_manager_secret.restic_rest_server_password.id
-  secret_data = random_password.restic_rest_server.result
+  secret                 = google_secret_manager_secret.restic_rest_server_password.id
+  secret_data_wo         = random_password.restic_rest_server.result
+  secret_data_wo_version = 1
 }

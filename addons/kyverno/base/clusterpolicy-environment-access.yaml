@@ -173,6 +173,9 @@ subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: User
     name: wax100-prod
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-readonly@wax100.iam.gserviceaccount.com
 ---
 # アプリ Namespace（Dev および prod-*。velaux-store は厳格除外）限定の ConfigMap 読取ロール
 apiVersion: rbac.authorization.k8s.io/v1
@@ -195,7 +198,7 @@ metadata:
     policies.kyverno.io/category: Multi-Tenancy
     policies.kyverno.io/description: >-
       kubectl のコンテキスト wax100-dev に Dev Namespace（usage.oam.dev/runtime=target）での edit RoleBinding を、
-      wax100-dev / wax100-prod にアプリ Namespace（prod-* / Dev、velaux-store 除外）での
+      wax100-dev / wax100-prod / claude-readonly にアプリ Namespace（prod-* / Dev、velaux-store 除外）での
       ConfigMap 読取 RoleBinding を生成する。
 spec:
   rules:
@@ -311,6 +314,9 @@ spec:
             - apiGroup: rbac.authorization.k8s.io
               kind: User
               name: wax100-prod
+            - apiGroup: rbac.authorization.k8s.io
+              kind: User
+              name: claude-readonly@wax100.iam.gserviceaccount.com
 ---
 # Dev Namespace 限定で VelaUX (kubevela-ux) にアプリ用 Secret CRUD および
 # Argo CD 風ワークロード運用操作（Pod 再起動・Rollout 再起動・Scale・CronJob/Job 操作）を付与する ClusterRole。

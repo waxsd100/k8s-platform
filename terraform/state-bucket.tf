@@ -18,9 +18,13 @@ resource "google_storage_bucket" "tf_state" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
-  # 誤って state を壊したときに戻せるようにする
+  # 誤って state を壊したときに戻せるようにする（バージョニング＋7 日ソフト削除）
   versioning {
     enabled = true
+  }
+
+  soft_delete_policy {
+    retention_duration_seconds = 604800
   }
 
   lifecycle_rule {

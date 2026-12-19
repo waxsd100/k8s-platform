@@ -154,9 +154,11 @@ resource "cloudflare_zero_trust_access_application" "platform_ui" {
     uri  = each.value.hostname
   }]
 
-  allowed_idps              = local.access_allowed_idps
-  auto_redirect_to_identity = local.access_auto_redirect
-  session_duration          = local.access_session_duration
+  allowed_idps               = local.access_allowed_idps
+  auto_redirect_to_identity  = local.access_auto_redirect
+  session_duration           = local.access_session_duration
+  http_only_cookie_attribute = true
+  same_site_cookie_attribute = "strict"
 
   policies = [{
     id         = cloudflare_zero_trust_access_policy.platform_admins[0].id
@@ -179,15 +181,15 @@ moved {
   to   = cloudflare_zero_trust_access_application.platform_ui["backup"]
 }
 
-# Cloud Build（app-builder-sa）が VelaUX の Webhook エンドポイント（/api/v1/webhook/*）だけを
+# Cloud Build（アプリ専用ビルダー SA）が VelaUX の Webhook エンドポイント（/api/v1/webhook/*）だけを
 # 呼び出すための専用 Service Token。ルートの VelaUX UI（vela.wax100.io）のポリシーには含めないため、
-# 仮にこのトークンが漏洩しても VelaUX UI や管理 API へは到達できない。
+# 仮にこのトークンが漏洩しても VelaUX UI や管理 API へは到達できない。無期限（forever）を避け 1 年（8760h）とする。
 resource "cloudflare_zero_trust_access_service_token" "cloudbuild_velaux_webhook" {
   count = local.velaux_webhook_access_enabled ? 1 : 0
 
   account_id = var.cloudflare_account_id
   name       = "cloudbuild-velaux-webhook"
-  duration   = "forever"
+  duration   = "8760h"
 
   lifecycle {
     create_before_destroy = true
@@ -254,7 +256,7 @@ resource "cloudflare_zero_trust_access_policy" "protected_app_admins" {
 }
 
 # Webhook / PubSubHubbub 等の外部コールバック用パスをエッジで Bypass するための共通ポリシー。
-# cloudflared トンネル側では bypass_paths に一致するパス（完全一致 ^/path$ または前方一致 ^/path/.*$）のみを
+# cloudflared トンネル側では bypass_paths に一致するパス（完全一致 ^/path$ または前方一致 ^/path/[A-Za-z0-9/_-]*$）のみを
 # Access 検証対象外とし、それ以外の全パスは各ターゲット固有の AUD で JWT 検証を強制する。
 resource "cloudflare_zero_trust_access_policy" "public_bypass" {
   count = local.cloudflare_access_enabled && length(local.protected_app_bypass_entries) > 0 ? 1 : 0
@@ -287,9 +289,11 @@ resource "cloudflare_zero_trust_access_application" "protected_apps" {
     uri  = each.value.hostname
   }]
 
-  allowed_idps              = local.access_allowed_idps
-  auto_redirect_to_identity = local.access_auto_redirect
-  session_duration          = local.access_session_duration
+  allowed_idps               = local.access_allowed_idps
+  auto_redirect_to_identity  = local.access_auto_redirect
+  session_duration           = local.access_session_duration
+  http_only_cookie_attribute = true
+  same_site_cookie_attribute = "strict"
 
   policies = [{
     id = (

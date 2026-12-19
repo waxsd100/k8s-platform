@@ -32,6 +32,97 @@ spec:
             'vela-system', 'velaux-store'
           ] || request.namespace.startsWith('gke-'))
   rules:
+    # 既定の ServiceAccount（default）を使うアプリ Pod では automountServiceAccountToken: false を既定値として注入し、
+    # K8s API トークンの不要なマウントを防ぐ（cloud-sql-proxy 等の専用 SA や明示 true 指定は尊重する）。
+    - name: default-disable-default-sa-token
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              operations:
+                - CREATE
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-node-lease
+                - kube-public
+                - gke-*
+                - gmp-system
+                - gmp-public
+                - config-management-system
+                - config-management-monitoring
+                - resource-group-system
+                - infra
+                - external-secrets
+                - kyverno
+                - reloader
+                - headlamp
+                - vela-system
+                - velaux-store
+      preconditions:
+        all:
+          - key: "{{ request.object.spec.serviceAccountName || 'default' }}"
+            operator: Equals
+            value: default
+      mutate:
+        patchStrategicMerge:
+          spec:
+            +(automountServiceAccountToken): false
+
+    # KubeVela 等から生成されるアプリ Pod に、未指定時の安全な既定値（RuntimeDefault seccomp・
+    # allowPrivilegeEscalation: false・NET_RAW capability 除去）を自動付与する。
+    - name: default-container-security-context
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              operations:
+                - CREATE
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-node-lease
+                - kube-public
+                - gke-*
+                - gmp-system
+                - gmp-public
+                - config-management-system
+                - config-management-monitoring
+                - resource-group-system
+                - infra
+                - external-secrets
+                - kyverno
+                - reloader
+                - headlamp
+                - vela-system
+                - velaux-store
+      mutate:
+        patchStrategicMerge:
+          spec:
+            +(securityContext):
+              +(seccompProfile):
+                +(type): RuntimeDefault
+            containers:
+              - (name): "*"
+                +(securityContext):
+                  +(allowPrivilegeEscalation): false
+                  +(capabilities):
+                    +(drop):
+                      - NET_RAW
+            =(initContainers):
+              - (name): "*"
+                +(securityContext):
+                  +(allowPrivilegeEscalation): false
+                  +(capabilities):
+                    +(drop):
+                      - NET_RAW
+
     # spec.nodeName を指定されると kube-scheduler を通らず taint の無い system-pool などに
     # 直接バインドできてしまう。スケジューラが割り当てた後の Pod UPDATE や ephemeralContainers
     # 追加では spec.nodeName が埋まっているため、CREATE 時のみ検査する。

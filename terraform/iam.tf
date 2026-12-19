@@ -57,10 +57,14 @@ resource "google_project_iam_member" "cluster_operators" {
 # =============================================================================
 # 閲覧専用のサービスアカウント（Claude Code のクラウド環境から状態を見るため）
 #
-# Kubernetes のリソース・ログ・Cloud Build の履歴を読むだけ。Secret は読めず、変更もできない
+# Kubernetes のリソース・ログ・Cloud Build の履歴を読むだけ。Secret も velaux-store の
+# ConfigMap（JWT 署名鍵 signedKey・パスワードハッシュ・Webhook トークン）も読めず、変更もできない
 # （本番の変更は Git の PR、運用は Cloud Shell の管理者で行う）。
-#   roles/container.viewer          GKE と Kubernetes の読み取り（Secret 以外）。
-#                                   DNS エンドポイントに入る container.clusters.connect を含む
+#   roles/container.clusterViewer   GKE クラスタ情報取得と DNS エンドポイント接続（container.clusters.connect）のみ。
+#                                   ※ roles/container.viewer は GCP IAM 経由で Kubernetes RBAC をバイパスし
+#                                      velaux-store の ConfigMap まで読めてしまうため使用しない。
+#                                      Kubernetes リソースの閲覧権限はクラスタ内 RBAC（ClusterRole/wax100-cluster-view、
+#                                      Secret および velaux-store ConfigMap 除外）で付与する。
 #   roles/cloudbuild.builds.viewer  Config Sync に流すビルドの成否
 #
 # 鍵は Terraform では作らない（作ると秘密鍵が state に残る）。手順は docs/GKE_SETUP_GUIDE.md の 8.11。
@@ -77,7 +81,7 @@ resource "google_service_account" "readonly_viewer" {
 
 resource "google_project_iam_member" "readonly_viewer_roles" {
   for_each = var.readonly_viewer_enabled ? toset([
-    "roles/container.viewer",
+    "roles/container.clusterViewer",
     "roles/cloudbuild.builds.viewer",
   ]) : toset([])
 
@@ -96,7 +100,7 @@ locals {
     "restic-maintenance",
   ]
 
-  # Cloud Build 第 2 世代トリガー実行 SA（cloudbuild-sa / app-builder-sa）に共通する最小プロジェクトロール
+  # Cloud Build 第 2 世代トリガー実行 SA（cloudbuild-sa / アプリ別ビルダー SA）に共通する最小プロジェクトロール
   cloudbuild_base_roles = toset([
     "roles/logging.logWriter",
     # Cloud Build 第 2 世代リポジトリ（projects/.../connections/.../repositories/...）のトークン読み取り権限
@@ -109,6 +113,8 @@ locals {
 #
 # 本番 Namespace (prod-<app>) の ServiceAccount "cloud-sql-proxy" に roles/cloudsql.client のみを
 # 付与する。静的 SA JSON キーも GSA の作成・借用アノテーションも不要。
+# var.cloud_sql_app_instances にインスタンス一覧が指定されているアプリは、該当 Cloud SQL インスタンスへの
+# IAM Condition でスコープをさらに絞り込む（未指定時は既存設定と互換のプロジェクト単位付与）。
 # =============================================================================
 resource "google_project_iam_member" "app_cloud_sql_client" {
   for_each = toset(var.cloud_sql_client_apps)
@@ -116,6 +122,15 @@ resource "google_project_iam_member" "app_cloud_sql_client" {
   project = var.project_id
   role    = "roles/cloudsql.client"
   member  = "${local.wi_principal_prefix}/ns/prod-${each.key}/sa/cloud-sql-proxy"
+
+  dynamic "condition" {
+    for_each = length(lookup(var.cloud_sql_app_instances, each.key, [])) > 0 ? [var.cloud_sql_app_instances[each.key]] : []
+    content {
+      title       = "cloudsql-instances-${each.key}"
+      description = "Restrict prod-${each.key}/cloud-sql-proxy to designated Cloud SQL instances"
+      expression  = "resource.type == \"sqladmin.googleapis.com/Instance\" && (${join(" || ", [for inst in condition.value : "resource.name == \"projects/${var.project_id}/instances/${inst}\""])})"
+    }
+  }
 
   depends_on = [
     google_project_service.enabled_apis,

@@ -63,10 +63,39 @@ spec:
           value: "true"
           effect: "NoSchedule"
       # Backrest は /config/config.json を 0600（所有者のみ）で書くため、既存 PVC との互換性を
-      # 保つよう runAsNonRoot は付けず、コンテナ側で全 capability を落として権限を絞る
+      # 保ちつつ本体プロセスを非 root (65532) で動かすよう、initContainer で /data と /config の所有権を揃える
       securityContext:
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: migrate-state-ownership
+          image: ruby
+          command: ["/bin/sh", "-ceu", "chown -R 65532:65532 /data /config"]
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, DAC_OVERRIDE, FOWNER]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+          volumeMounts:
+            - name: state
+              mountPath: /data
+              subPath: data
+            - name: state
+              mountPath: /config
+              subPath: config
       containers:
         - name: backrest
           image: garethgeorge/backrest
@@ -109,6 +138,9 @@ spec:
               port: http
             periodSeconds: 10
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -120,6 +152,7 @@ spec:
               cpu: "50m"
               memory: "128Mi"
             limits:
+              cpu: "500m"
               memory: "1Gi"
           volumeMounts:
             - name: state

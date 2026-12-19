@@ -35,7 +35,6 @@ rules:
       - pods/portforward
       - pods/ephemeralcontainers
       - pods/eviction
-      - pods/binding
       - services
       - services/status
       - services/proxy
@@ -55,15 +54,14 @@ rules:
       - replicationcontrollers/scale
       - replicationcontrollers/status
       - podtemplates
-      - bindings
     verbs: ["*"]
-  # Node 確認・cordon / uncordon / taint 操作（Node 削除自体は GKE ノードプール管理に委ねる）
+  # Node 確認（cordon / taint 操作や kubelet proxy 経由の Pod exec 等は禁止し、GKE / Cloud Shell 管理者に委ねる）
   - apiGroups: [""]
     resources:
       - nodes
       - nodes/status
       - nodes/proxy
-    verbs: ["get", "list", "watch", "update", "patch"]
+    verbs: ["get", "list", "watch"]
   # ワークロード・ネットワーク・ストレージ・オートスケール・ポリシー全般
   - apiGroups:
       - apps
