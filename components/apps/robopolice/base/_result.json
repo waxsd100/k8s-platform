@@ -285,7 +285,7 @@
                 "value": "info"
               }
             ],
-            "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice-worker:sha-8baed93f23ea8fb2b433e41fe14ac3eff9213737",
+            "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice-worker:sha-108777d2ad378990212bb006d5c1805adf22a76e",
             "imagePullPolicy": "Always",
             "livenessProbe": {
               "httpGet": {
