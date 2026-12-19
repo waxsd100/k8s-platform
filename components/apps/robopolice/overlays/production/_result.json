@@ -178,6 +178,7 @@
           }
         },
         "spec": {
+          "automountServiceAccountToken": true,
           "containers": [
             {
               "args": [
@@ -600,7 +601,16 @@
             ],
             "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-ba434a607ef9c2748d188883db56fa3d04ac102a",
             "imagePullPolicy": "Always",
-            "memory": "512Mi"
+            "memory": "512Mi",
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": 8080
+              },
+              "initialDelaySeconds": 2,
+              "periodSeconds": 5,
+              "timeoutSeconds": 3
+            }
           },
           "traits": [
             {
@@ -1182,12 +1192,35 @@
             {
               "port": 80,
               "protocol": "TCP"
+            },
+            {
+              "port": 8080,
+              "protocol": "TCP"
             }
           ],
           "to": [
             {
               "ipBlock": {
                 "cidr": "169.254.169.254/32"
+              }
+            }
+          ]
+        },
+        {
+          "ports": [
+            {
+              "port": 987,
+              "protocol": "TCP"
+            },
+            {
+              "port": 988,
+              "protocol": "TCP"
+            }
+          ],
+          "to": [
+            {
+              "ipBlock": {
+                "cidr": "169.254.169.252/32"
               }
             }
           ]

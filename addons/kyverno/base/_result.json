@@ -83469,43 +83469,66 @@
             ]
           },
           "mutate": {
-            "patchStrategicMerge": {
-              "spec": {
-                "+(securityContext)": {
-                  "+(seccompProfile)": {
-                    "+(type)": "RuntimeDefault"
-                  }
-                },
-                "=(initContainers)": [
-                  {
-                    "(name)": "*",
-                    "+(securityContext)": {
-                      "+(allowPrivilegeEscalation)": false,
-                      "+(capabilities)": {
-                        "+(drop)": [
-                          "NET_RAW"
-                        ]
+            "foreach": [
+              {
+                "list": "request.object.spec.containers || `[]`",
+                "order": "Descending",
+                "patchStrategicMerge": {
+                  "spec": {
+                    "containers": [
+                      {
+                        "+(securityContext)": {
+                          "+(allowPrivilegeEscalation)": false,
+                          "+(capabilities)": {
+                            "+(drop)": [
+                              "NET_RAW"
+                            ]
+                          }
+                        },
+                        "name": "{{ element.name }}"
                       }
-                    }
+                    ]
                   }
-                ],
-                "containers": [
-                  {
-                    "(name)": "*",
-                    "+(securityContext)": {
-                      "+(allowPrivilegeEscalation)": false,
-                      "+(capabilities)": {
-                        "+(drop)": [
-                          "NET_RAW"
-                        ]
+                }
+              },
+              {
+                "list": "request.object.spec.initContainers || `[]`",
+                "order": "Descending",
+                "patchStrategicMerge": {
+                  "spec": {
+                    "initContainers": [
+                      {
+                        "+(securityContext)": {
+                          "+(allowPrivilegeEscalation)": false,
+                          "+(capabilities)": {
+                            "+(drop)": [
+                              "NET_RAW"
+                            ]
+                          }
+                        },
+                        "name": "{{ element.name }}"
                       }
-                    }
+                    ]
                   }
-                ]
+                }
               }
-            }
+            ]
           },
-          "name": "default-container-security-context"
+          "name": "default-container-security-context",
+          "preconditions": {
+            "all": [
+              {
+                "key": "{{ contains(to_string((request.object.spec.containers || `[]`)[].name), `\"\\u007b\\u007b\"`) }}",
+                "operator": "Equals",
+                "value": false
+              },
+              {
+                "key": "{{ contains(to_string((request.object.spec.initContainers || `[]`)[].name), `\"\\u007b\\u007b\"`) }}",
+                "operator": "Equals",
+                "value": false
+              }
+            ]
+          }
         },
         {
           "exclude": {

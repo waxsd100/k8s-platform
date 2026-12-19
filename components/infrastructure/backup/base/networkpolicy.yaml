@@ -179,13 +179,23 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # GCS FUSE CSI サイドカーの Workload Identity トークン取得 (GKE メタデータサーバ)
+    # GCS FUSE CSI サイドカーの Workload Identity トークン取得 (Dataplane V2 は :80 -> :8080 変換後に Egress 判定される)
     - to:
         - ipBlock:
             cidr: 169.254.169.254/32
       ports:
-        - port: 80
-          protocol: TCP
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 8080
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.252/32
+      ports:
+        - protocol: TCP
+          port: 987
+        - protocol: TCP
+          port: 988
     # Google Cloud Storage API (RFC1918 / リンクローカル除外)
     - to:
         - ipBlock:
@@ -227,13 +237,23 @@ spec:
     - Ingress
     - Egress
   egress:
-    # GCS FUSE CSI サイドカーの Workload Identity トークン取得
+    # GCS FUSE CSI サイドカーの Workload Identity トークン取得 (Dataplane V2 は :80 -> :8080 変換後に Egress 判定される)
     - to:
         - ipBlock:
             cidr: 169.254.169.254/32
       ports:
-        - port: 80
-          protocol: TCP
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 8080
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.252/32
+      ports:
+        - protocol: TCP
+          port: 987
+        - protocol: TCP
+          port: 988
     # Google Cloud Storage API (RFC1918 / リンクローカル除外)
     - to:
         - ipBlock:

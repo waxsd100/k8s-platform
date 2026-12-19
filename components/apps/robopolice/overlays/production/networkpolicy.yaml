@@ -96,13 +96,23 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # GKE Workload Identity メタデータサーバ (cloud-sql-proxy 専用 SA のトークン取得のみ)
+    # GKE Workload Identity メタデータサーバ (Dataplane V2 は Cilium Socket-LB で :80 -> :8080 へ変換後に Egress 判定される)
     - to:
         - ipBlock:
             cidr: 169.254.169.254/32
       ports:
         - protocol: TCP
           port: 80
+        - protocol: TCP
+          port: 8080
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.252/32
+      ports:
+        - protocol: TCP
+          port: 987
+        - protocol: TCP
+          port: 988
     # Cloud SQL Admin API (443: RFC1918 / リンクローカル除外)
     - to:
         - ipBlock:

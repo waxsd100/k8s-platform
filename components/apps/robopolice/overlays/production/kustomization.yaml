@@ -42,6 +42,15 @@ patches:
         path: /spec/components/0/name
         value: robopolice-app
       - op: add
+        path: /spec/components/0/properties/readinessProbe
+        value:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 2
+          periodSeconds: 5
+          timeoutSeconds: 3
+      - op: add
         path: /spec/components/0/traits/-
         value:
           type: env
