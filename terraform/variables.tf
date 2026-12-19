@@ -197,6 +197,20 @@ variable "bucket_soft_delete_days" {
   }
 }
 
+# rest-server は GCS FUSE 経由で一時ファイル作成→リネーム（コピー＋即時削除）を行い、
+# restic もバックアップのたびに locks/* を作成・削除するため、既定は 0（Bucket Lock 無効）とし、
+# ランサムウェア対策の削除保護は上の soft_delete_policy（30 日、クラスタ側に短縮権限なし）で担保する。
+variable "backup_retention_days" {
+  type        = number
+  description = "Optional GCS object retention policy in days on the backup bucket (0 disables Bucket Lock retention so GCS FUSE atomic renames and restic lock cleanup continue to work; soft delete remains active for bucket_soft_delete_days)."
+  default     = 0
+
+  validation {
+    condition     = var.backup_retention_days >= 0 && var.backup_retention_days <= 3650 && floor(var.backup_retention_days) == var.backup_retention_days
+    error_message = "backup_retention_days は 0〜3650 の整数日で指定してください（GCS FUSE 併用時は 0）。"
+  }
+}
+
 # =============================================================================
 # 通知（アラート）
 # =============================================================================
@@ -317,11 +331,28 @@ variable "cloudflare_tunnel_id" {
 }
 
 # 既定は true。cloudflare-api-token には「Zone / Zone Settings: Edit」が必須で、
-# 無いと apply が cloudflare_zone_setting で失敗する（false にすればこの 3 つを作らずに済む）。
+# 無いと apply が cloudflare_zone_setting で失敗する（false にすればこの 4 つを作らずに済む）。
 # ゾーン全体に効くので、同じゾーンで HTTP だけの別サイトを動かしているなら false にする（cloudflare-zone.tf）。
 variable "cloudflare_manage_zone_security" {
   type        = bool
-  description = "Manage the zone's Always Use HTTPS, minimum TLS version (1.2) and HSTS with Terraform (cloudflare-zone.tf). On by default. The cloudflare-api-token must include 'Zone / Zone Settings: Edit', otherwise apply fails on these resources. These settings are zone-wide, so they also apply to hostnames this platform does not serve: set to false if the zone serves a plain-HTTP site."
+  description = "Manage the zone's SSL/TLS mode, Always Use HTTPS, minimum TLS version (1.2) and HSTS with Terraform (cloudflare-zone.tf). On by default. The cloudflare-api-token must include 'Zone / Zone Settings: Edit', otherwise apply fails on these resources. These settings are zone-wide, so they also apply to hostnames this platform does not serve: set to false if the zone serves a plain-HTTP site."
+  default     = true
+}
+
+variable "cloudflare_ssl_mode" {
+  type        = string
+  description = "Zone-wide SSL/TLS encryption mode applied when cloudflare_manage_zone_security = true. Defaults to \"strict\" (Full Strict; Cloudflare Tunnel authenticates origin connections). \"off\" and \"flexible\" are disallowed."
+  default     = "strict"
+
+  validation {
+    condition     = contains(["strict", "full"], var.cloudflare_ssl_mode)
+    error_message = "cloudflare_ssl_mode には \"strict\"（Full Strict、推奨）または \"full\" を指定してください。"
+  }
+}
+
+variable "cloudflare_hsts_include_subdomains" {
+  type        = bool
+  description = "Enable HSTS includeSubDomains when cloudflare_manage_zone_security = true. Defaults to true so all *.apps_domain and admin UI subdomains are protected on first visit; set to false only if the zone also hosts a plain-HTTP subdomain outside this platform."
   default     = true
 }
 
@@ -413,7 +444,7 @@ variable "app_build_triggers" {
       ignored_files          = ["worker/**"]
       auto_deploy_components = ["robopolice-app"]
       prod_deploy_components = ["robopolice-app"]
-      prod_deploy_mode       = "direct"
+      prod_deploy_mode       = "pr"
     }
     robopolice-worker = {
       github_repo            = "RoboPolice"
@@ -424,7 +455,7 @@ variable "app_build_triggers" {
       included_files         = ["worker/**"]
       auto_deploy_components = ["robopolice-worker"]
       prod_deploy_components = ["robopolice-worker"]
-      prod_deploy_mode       = "direct"
+      prod_deploy_mode       = "pr"
     }
   }
 
@@ -523,6 +554,24 @@ variable "cloud_sql_client_apps" {
   }
 }
 
+variable "cloud_sql_app_instances" {
+  type        = map(list(string))
+  description = "Optional per-app allowlist of Cloud SQL instance IDs (e.g. { robopolice = [\"wax100-db\"] }) used as an IAM Condition on google_project_iam_member.app_cloud_sql_client. Apps omitted from this map keep project-wide roles/cloudsql.client compatibility."
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for app, insts in var.cloud_sql_app_instances :
+      can(regex("^[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?$", app)) &&
+      length(insts) >= 1 &&
+      length(insts) <= 10 &&
+      length(insts) == length(distinct(insts)) &&
+      alltrue([for i in insts : can(regex("^[a-z]([a-z0-9-]{0,96}[a-z0-9])?$", i))])
+    ])
+    error_message = "cloud_sql_app_instances のキーはアプリ名（1〜49 文字）、値は重複のない 1〜10 件の Cloud SQL インスタンス ID（英小文字・数字・ハイフン）で指定してください。"
+  }
+}
+
 # =============================================================================
 # Cloudflare Access 保護対象アプリ（管理 UI 等の認証委譲）
 # =============================================================================
@@ -535,7 +584,7 @@ variable "access_protected_apps" {
     bypass_paths   = optional(list(string), [])
     allowed_emails = optional(list(string), [])
   }))
-  description = "Map of application hosts protected by Cloudflare Access (Zero Trust) and cloudflared origin JWT verification before routing to ingress-nginx. Omitting hostname defaults to <key>.<apps_domain>. Setting protect_dev = true also protects dev-<key>.<apps_domain> with the same policy and bypass_paths. Empty allowed_emails reuses platform_admin_emails. bypass_paths supports exact paths (/youtube/websub) and prefix wildcards (/webhooks/*)."
+  description = "Map of application hosts protected by Cloudflare Access (Zero Trust) and cloudflared origin JWT verification before routing to ingress-nginx. Omitting hostname defaults to <key>.<apps_domain>. Setting protect_dev = true also protects dev-<key>.<apps_domain> with the same policy and bypass_paths. Empty allowed_emails reuses platform_admin_emails. bypass_paths supports exact paths (/youtube/websub) and prefix wildcards (/webhooks/*; subpaths are restricted to [A-Za-z0-9/_-]* at cloudflared to block dot/percent path traversal)."
   default = {
     robopolice = {
       name         = "RoboPolice Dashboard"

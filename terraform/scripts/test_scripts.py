@@ -559,6 +559,88 @@ class TestSyncProdImage(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_load_config_and_resolve_image_digest_pinning(self):
+        sha = "c" * 40
+        digest = "sha256:" + "d" * 64
+        unpinned = f"asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-{sha}"
+        base_env = {
+            "GITHUB_TOKEN_SECRET": "sec",
+            "PROJECT_ID": "wax100",
+            "PLATFORM_REPO": "waxsd100/k8s-platform",
+            "APP_NAME": "robopolice",
+            "COMMIT_SHA": sha,
+            "IMAGE_REF": unpinned,
+            "PROD_DEPLOY_COMPONENTS": "robopolice-app",
+        }
+
+        # Default deploy_mode is "pr" and IMAGE_DIGEST pins IMAGE_REF
+        cfg = sync_prod_image.load_config(dict(base_env, IMAGE_DIGEST=digest))
+        self.assertEqual(cfg["deploy_mode"], "pr")
+        self.assertEqual(cfg["image_ref"], f"{unpinned}@{digest}")
+
+        # Malformed inline digest or IMAGE_DIGEST must fail closed
+        for bad_env in (
+            dict(base_env, IMAGE_REF=f"{unpinned}@sha256:short"),
+            dict(base_env, IMAGE_DIGEST="sha256:not-64-hex"),
+            dict(base_env, IMAGE_REF=f"{unpinned}@sha256:{'e' * 64}", IMAGE_DIGEST=digest),
+        ):
+            with self.assertRaises(SystemExit) as cm:
+                sync_prod_image.load_config(bad_env)
+            self.assertEqual(cm.exception.code, 1)
+
+        # resolve_image_digest queries gcloud artifacts docker images describe when unpinned
+        mock_completed = subprocess.CompletedProcess(args=["gcloud"], returncode=0, stdout=f"{digest}\n", stderr="")
+        with mock.patch("sync_prod_image.subprocess.run", return_value=mock_completed) as m_run:
+            resolved = sync_prod_image.resolve_image_digest(unpinned, "wax100")
+            self.assertEqual(resolved, f"{unpinned}@{digest}")
+            m_run.assert_called_once()
+
+        # Already pinned image_ref skips gcloud subprocess
+        with mock.patch("sync_prod_image.subprocess.run") as m_run2:
+            self.assertEqual(sync_prod_image.resolve_image_digest(f"{unpinned}@{digest}", "wax100"), f"{unpinned}@{digest}")
+            m_run2.assert_not_called()
+
+        # Offline fallback when gcloud binary is absent
+        err_buf = io.StringIO()
+        with mock.patch("sys.stderr", err_buf), mock.patch("sync_prod_image.subprocess.run", side_effect=FileNotFoundError):
+            self.assertEqual(sync_prod_image.resolve_image_digest(unpinned, "wax100"), unpinned)
+        self.assertIn("WARN:", err_buf.getvalue())
+
+    def test_pr_mode_creates_pr_with_digest_pinned_image_ref(self):
+        rp_app = (REPO_ROOT / "components/apps/robopolice/base/application.yaml").read_text(encoding="utf-8")
+        rp_base = (REPO_ROOT / "components/apps/robopolice/base/_result.json").read_text(encoding="utf-8")
+        rp_prod = (REPO_ROOT / "components/apps/robopolice/overlays/production/_result.json").read_text(encoding="utf-8")
+        files = {
+            "components/apps/robopolice/base/application.yaml": rp_app,
+            "components/apps/robopolice/base/_result.json": rp_base,
+            "components/apps/robopolice/overlays/production/_result.json": rp_prod,
+        }
+        tok = "dummy-github-pat-for-unit-test"
+        state = MockGitHubState(files)
+        httpd, port = start_mock_github(state, tok)
+        try:
+            sha = "e" * 40
+            digest = "sha256:" + "9" * 64
+            pinned_img = f"asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-{sha}@{digest}"
+            cfg = self._base_cfg(
+                commit_sha=sha,
+                image_ref=pinned_img,
+                deploy_mode="pr",
+                target_components=["robopolice-app"],
+            )
+            gh = sync_prod_image.GitHubClient("waxsd100/k8s-platform", tok, api_base=f"http://127.0.0.1:{port}")
+            sync_prod_image.run_sync(cfg, gh, retry_sleep=lambda _: None)
+            self.assertIsNotNone(state.created_pr)
+            self.assertEqual(state.created_pr["base"], "main")
+            self.assertEqual(state.created_pr["head"], "chore/bump-robopolice-image")
+            self.assertIn(pinned_img, state.created_pr["body"])
+            self.assertEqual(len(state.blobs), 3)
+            for blob_text in state.blobs.values():
+                self.assertIn(pinned_img, blob_text)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

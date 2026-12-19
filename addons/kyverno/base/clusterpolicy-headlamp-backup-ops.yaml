@@ -45,7 +45,7 @@ spec:
             jmesPath: "request.object.metadata.ownerReferences[?kind=='CronJob'] | [0] || `{}`"
         - name: isBackupCronJobOwner
           variable:
-            jmesPath: 'contains(`["db-backup", "manifest-backup", "pvc-backup", "restic-maintenance"]`, owner.name || '''')'
+            jmesPath: 'contains(`["db-backup", "manifest-backup", "pvc-backup", "restic-maintenance", "vela-promote"]`, owner.name || '''')'
         - name: cronjobName
           variable:
             jmesPath: "isBackupCronJobOwner && owner.name || 'db-backup'"
@@ -62,7 +62,7 @@ spec:
       validate:
         failureAction: Enforce
         message: >-
-          バックアップの CronJob（db-backup / manifest-backup / pvc-backup / restic-maintenance）を
+          保護対象 CronJob（db-backup / manifest-backup / pvc-backup / restic-maintenance / vela-promote）を
           持ち主とする Job は、CronJob の jobTemplate と同一の「Spawn Job」のみ作成できます。
         deny:
           conditions:
@@ -111,12 +111,13 @@ spec:
                 - manifest-backup
                 - pvc-backup
                 - restic-maintenance
+                - vela-promote
               operations:
                 - UPDATE
       validate:
         failureAction: Enforce
         message: >-
-          バックアップ 4 CronJob で Headlamp から変えられるのは一時停止・再開（spec.suspend）だけです。
+          保護対象 CronJob（バックアップ 4 本および vela-promote）で Headlamp から変えられるのは一時停止・再開（spec.suspend）だけです。
           スケジュールや中身・メタデータ（labels / annotations / ownerReferences / finalizers）は Git で変えてください。
         deny:
           conditions:
@@ -157,8 +158,8 @@ spec:
       validate:
         failureAction: Enforce
         message: >-
-          バックアップ専用 ServiceAccount で動作する Pod（rest-server / restic-maintenance / db-backup /
-          manifest-backup / pvc-backup / backup-watchdog）へ Headlamp から exec / attach することはできません。
+          保護対象 ServiceAccount で動作する Pod（rest-server / restic-maintenance / db-backup /
+          manifest-backup / pvc-backup / backup-watchdog / vela-promote）へ Headlamp から exec / attach することはできません。
         deny:
           conditions:
             any:
@@ -172,3 +173,4 @@ spec:
                   - pvc-backup
                   - pvc-backup-mover
                   - backup-watchdog
+                  - vela-promote

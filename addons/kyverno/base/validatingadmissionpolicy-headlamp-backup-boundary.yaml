@@ -63,7 +63,16 @@ spec:
           : (variables.objName != '' ? variables.objName : variables.oldObjName)
     - name: isControlPlaneNamespace
       expression: >-
-        variables.reqNs in ['kyverno', 'resource-group-system'] ||
+        variables.reqNs in [
+          'kyverno',
+          'resource-group-system',
+          'external-secrets',
+          'vela-system',
+          'velaux-store',
+          'reloader',
+          'headlamp',
+          'dev-access'
+        ] ||
         variables.reqNs.startsWith('kube-') ||
         variables.reqNs.startsWith('gke-') ||
         variables.reqNs.startsWith('gmp-') ||
@@ -89,7 +98,7 @@ spec:
         variables.reqSubResource == '' &&
         request.resource.group == 'batch' &&
         request.resource.resource == 'cronjobs' &&
-        variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance'] &&
+        variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance', 'vela-promote'] &&
         object != null && type(object) == type({}) &&
         oldObject != null && type(oldObject) == type({}) &&
         has(object.spec) && type(object.spec) == type({}) &&
@@ -116,7 +125,7 @@ spec:
         object.metadata.ownerReferences.exists(o,
           o != null && type(o) == type({}) &&
           has(o.kind) && o.kind == 'CronJob' &&
-          has(o.name) && o.name in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance']
+          has(o.name) && o.name in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance', 'vela-promote']
         )
     - name: workloadPodSpec
       expression: >-
@@ -142,7 +151,17 @@ spec:
           request.resource.resource == 'namespaces' &&
           variables.reqSubResource == '' &&
           (
-            variables.targetName in ['infra', 'kyverno', 'headlamp', 'resource-group-system'] ||
+            variables.targetName in [
+              'infra',
+              'kyverno',
+              'headlamp',
+              'resource-group-system',
+              'external-secrets',
+              'vela-system',
+              'velaux-store',
+              'reloader',
+              'dev-access'
+            ] ||
             variables.targetName.startsWith('kube-') ||
             variables.targetName.startsWith('gke-') ||
             variables.targetName.startsWith('gmp-') ||
@@ -150,10 +169,26 @@ spec:
           )
         )
       message: >-
-        Headlamp から基盤システム Namespace（infra / kyverno / headlamp / kube-* / config-management-* 等）自体を
-        削除することはできません。
+        Headlamp から基盤システム Namespace（infra / kyverno / headlamp / external-secrets / vela-system /
+        velaux-store / kube-* / config-management-* 等）自体を削除することはできません。
 
-    # 2. 制御プレーン Namespace（kube-* / gke-* / gmp-* / config-management-* / resource-group-system / kyverno）
+    # 2. 任意の ServiceAccount 用トークン Secret（kubernetes.io/service-account-token）の発行・改ざんを拒否
+    - expression: >-
+        !(
+          request.operation in ['CREATE', 'UPDATE'] &&
+          request.resource.group == '' &&
+          request.resource.resource == 'secrets' &&
+          variables.reqSubResource == '' &&
+          (
+            (object != null && type(object) == type({}) && has(object.type) && object.type == 'kubernetes.io/service-account-token') ||
+            (oldObject != null && type(oldObject) == type({}) && has(oldObject.type) && oldObject.type == 'kubernetes.io/service-account-token')
+          )
+        )
+      message: >-
+        Headlamp から ServiceAccount トークン型 Secret（kubernetes.io/service-account-token）を作成・更新することはできません。
+
+    # 3. 制御プレーン Namespace（kube-* / gke-* / gmp-* / config-management-* / resource-group-system /
+    #    kyverno / external-secrets / vela-system / velaux-store / reloader / headlamp / dev-access）
     #    では、Pod の削除（再起動）・port-forward・RootSync のアノテーション更新のみ許可し、cluster-admin 奪取を防ぐ
     - expression: >-
         !variables.isControlPlaneNamespace ||
@@ -161,35 +196,52 @@ spec:
         (request.operation == 'CONNECT' && request.resource.group == '' && request.resource.resource == 'pods' && variables.reqSubResource == 'portforward') ||
         variables.isAllowedRootSyncAnnotationUpdate
       message: >-
-        制御プレーン Namespace（kube-* / config-management-* / kyverno 等）では、Pod の再起動（DELETE）・
-        port-forward・RootSync のアノテーション更新のみ Headlamp から実行できます。定義変更は Git で行ってください。
+        制御プレーン Namespace（kube-* / config-management-* / kyverno / external-secrets / vela-system /
+        velaux-store 等）では、Pod の再起動（DELETE）・port-forward・RootSync のアノテーション更新のみ
+        Headlamp から実行できます。定義変更は Git で行ってください。
 
-    # 3. infra Namespace のバックアップ本体リソース（rest-server・backup-watchdog・restic 認証情報/設定/専用 SA）の
-    #    変更・削除を拒否（バックアップ 4 CronJob の spec.suspend 切替は許可）
+    # 4. infra Namespace のバックアップ本体リソースおよび vela-promote（GitHub PAT 保持）の
+    #    変更・削除を拒否（バックアップ 4 CronJob と vela-promote の spec.suspend 切替は許可）
     - expression: >-
         variables.reqNs != 'infra' ||
         !(
           (request.resource.group == 'apps' && request.resource.resource == 'deployments' && variables.targetName == 'rest-server') ||
           (request.resource.group == '' && request.resource.resource == 'services' && variables.targetName == 'rest-server') ||
-          (request.resource.group == 'networking.k8s.io' && request.resource.resource == 'networkpolicies' && variables.targetName == 'rest-server-ingress') ||
+          (
+            request.resource.group == 'networking.k8s.io' &&
+            request.resource.resource == 'networkpolicies' &&
+            variables.targetName in [
+              'rest-server-ingress',
+              'backrest-ingress-from-tunnel-only',
+              'backrest-and-mover-egress',
+              'manifest-backup-egress',
+              'rest-server-egress',
+              'db-backup-egress',
+              'pvc-backup-egress',
+              'restic-maintenance-egress',
+              'backup-watchdog-egress',
+              'vela-promote-egress-restrict'
+            ]
+          ) ||
           (request.resource.group == 'batch' && request.resource.resource == 'cronjobs' && variables.targetName == 'backup-watchdog') ||
           (
             request.resource.group == 'batch' &&
             request.resource.resource == 'cronjobs' &&
-            variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance'] &&
+            variables.targetName in ['db-backup', 'manifest-backup', 'pvc-backup', 'restic-maintenance', 'vela-promote'] &&
             !variables.isBackupCronJobSuspendOnlyUpdate
           ) ||
-          (request.resource.group == '' && request.resource.resource == 'secrets' && variables.targetName in ['restic-client', 'rest-server-htpasswd']) ||
-          (request.resource.group == 'external-secrets.io' && request.resource.resource == 'externalsecrets' && variables.targetName == 'restic-secrets') ||
-          (request.resource.group == '' && request.resource.resource == 'configmaps' && (variables.targetName == 'restic-config' || variables.targetName.startsWith('backup-scripts'))) ||
-          (request.resource.group == '' && request.resource.resource == 'serviceaccounts' && variables.targetName in ['restic-rest-server', 'restic-maintenance', 'db-backup', 'manifest-backup', 'pvc-backup', 'pvc-backup-mover', 'backup-watchdog'])
+          (request.resource.group == '' && request.resource.resource == 'secrets' && variables.targetName in ['restic-client', 'rest-server-htpasswd', 'vela-promote']) ||
+          (request.resource.group == 'external-secrets.io' && request.resource.resource == 'externalsecrets' && variables.targetName in ['restic-secrets', 'vela-promote']) ||
+          (request.resource.group == '' && request.resource.resource == 'configmaps' && (variables.targetName == 'restic-config' || variables.targetName.startsWith('backup-scripts') || variables.targetName.startsWith('vela-promote-scripts'))) ||
+          (request.resource.group == '' && request.resource.resource == 'serviceaccounts' && variables.targetName in ['restic-rest-server', 'restic-maintenance', 'db-backup', 'manifest-backup', 'pvc-backup', 'pvc-backup-mover', 'backup-watchdog', 'vela-promote'])
         )
       message: >-
-        バックアップ基盤（rest-server / backup-watchdog / restic 認証情報・設定・専用 SA）を Headlamp から変更・削除することはできません
-        （バックアップ 4 CronJob は一時停止・再開〔spec.suspend〕と Spawn Job、Pod は再起動〔DELETE〕のみ可能です）。
+        バックアップ基盤（rest-server / backup-watchdog / restic 認証情報・設定・NetworkPolicy・専用 SA）および
+        vela-promote の認証情報・スクリプトを Headlamp から変更・削除することはできません
+        （CronJob は一時停止・再開〔spec.suspend〕と Spawn Job、Pod は再起動〔DELETE〕のみ可能です）。
 
-    # 4. infra Namespace でのバックアップ専用 SA 借用・gcsfuse リポジトリ直マウント・backup-watchdog からの Spawn Job、
-    #    およびバックアップ Pod への exec / attach / ephemeralcontainers を拒否
+    # 5. infra Namespace でのバックアップ / vela-promote 専用 SA 借用・gcsfuse リポジトリ直マウント・
+    #    backup-watchdog からの Spawn Job、および保護 Pod への exec / attach / ephemeralcontainers を拒否
     - expression: >-
         variables.reqNs != 'infra' ||
         (
@@ -216,7 +268,8 @@ spec:
                   'manifest-backup',
                   'pvc-backup',
                   'pvc-backup-mover',
-                  'backup-watchdog'
+                  'backup-watchdog',
+                  'vela-promote'
                 ]
               ) &&
               !(
@@ -229,7 +282,8 @@ spec:
                   'manifest-backup',
                   'pvc-backup',
                   'pvc-backup-mover',
-                  'backup-watchdog'
+                  'backup-watchdog',
+                  'vela-promote'
                 ]
               ) &&
               !(
@@ -254,13 +308,14 @@ spec:
               variables.targetName.startsWith('manifest-backup-') ||
               variables.targetName.startsWith('pvc-backup-') ||
               variables.targetName.startsWith('pvcb-') ||
-              variables.targetName.startsWith('backup-watchdog-')
+              variables.targetName.startsWith('backup-watchdog-') ||
+              variables.targetName.startsWith('vela-promote-')
             )
           )
         )
       message: >-
-        infra Namespace でバックアップ専用 SA・GCS FUSE リポジトリボリュームを直接使うワークロードの作成や、
-        バックアップ用 Pod（rest-server / restic-maintenance / db-backup / pvc-backup / pvcb / backup-watchdog 等）への
+        infra Namespace でバックアップ・vela-promote 専用 SA や GCS FUSE リポジトリボリュームを直接使うワークロードの作成、
+        および保護対象 Pod（rest-server / restic-maintenance / db-backup / pvc-backup / pvcb / backup-watchdog / vela-promote）への
         exec / attach / ephemeralcontainers は禁止されています。
 ---
 apiVersion: admissionregistration.k8s.io/v1

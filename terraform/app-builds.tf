@@ -6,12 +6,14 @@
 #
 # セキュリティ分離:
 #   - プラットフォーム用 config-sync-repo（gitops.tf）とは別リポジトリ・別 SA にする。
-#   - app-builder-sa に付与するのは apps リポジトリ限定の artifactregistry.writer、
-#     logging.logWriter、cloudbuild.readTokenAccessor、スクリプト配信用 GCS バケット
-#     （<project>-app-build-scripts）限定の storage.objectViewer、Dev 自動デプロイ有効時の
-#     Webhook 用 Secret（velaux-webhook-*）限定の secretmanager.secretAccessor、
-#     および本番イメージ自動更新有効時（prod_deploy_components 指定時）の
-#     vela-promote-github-token 限定の secretmanager.secretAccessor のみ
+#   - アプリ（target_app）ごとに専用のビルダー SA（app-bld-<app>）を分離作成し、
+#     apps リポジトリ限定の artifactregistry.writer、logging.logWriter、
+#     cloudbuild.readTokenAccessor、スクリプト配信用 GCS バケット
+#     （<project>-app-build-scripts）限定の storage.objectViewer（利用アプリのみ）、
+#     Dev 自動デプロイ有効時の当該アプリ専用 Webhook Secret（velaux-webhook-<app>）限定の
+#     secretmanager.secretAccessor（他アプリの Webhook トークンは読めない）、
+#     および本番イメージ自動更新有効時（prod_deploy_components 指定アプリのみ）の
+#     vela-promote-github-token 限定の secretmanager.secretAccessor のみを付与する
 #     （roles/cloudbuild.builds.builder は付けない）。
 #   - GKE ノード SA（gke-node）は iam.tf で roles/artifactregistry.reader を持つため、
 #     Private リポジトリからビルドしたイメージも imagePullSecrets 不要で pull できる。
@@ -47,17 +49,56 @@ locals {
   }
 
   # アプリごとのビルド設定（イメージタグ・有効フラグ・対象アプリ名の重複計算を集約）
+  # BuildKit レイヤーキャッシュ用タグは :latest ではなく :cache に分離し、可変 :latest の誤デプロイを防ぐ。
   app_build_configs = {
     for k, v in var.app_build_triggers : k => {
       owner             = coalesce(v.github_owner, var.github_account_name)
       target_app        = coalesce(v.target_app, k)
       sha_image         = "${local.apps_registry_prefix}/${k}:sha-$COMMIT_SHA"
-      latest_image      = "${local.apps_registry_prefix}/${k}:latest"
+      cache_image       = "${local.apps_registry_prefix}/${k}:cache"
       enable_dev_hook   = local.velaux_webhook_access_enabled && length(v.auto_deploy_components) > 0
       enable_prod_sync  = length(v.prod_deploy_components) > 0
       enable_eager_push = (local.velaux_webhook_access_enabled && length(v.auto_deploy_components) > 0) || length(v.prod_deploy_components) > 0
     }
   }
+
+  # アプリ（target_app）単位の専用ビルダー SA セットと GCP SA ID（6〜30 文字・[a-z]([-a-z0-9]*[a-z0-9])）
+  app_builder_targets = toset([
+    for _, cfg in local.app_build_configs : cfg.target_app
+  ])
+
+  app_builder_account_ids = {
+    for app in local.app_builder_targets : app => (
+      length("app-bld-${app}") <= 30
+      ? "app-bld-${app}"
+      : "${trim(substr("app-bld-${app}", 0, 23), "-")}-${substr(sha256(app), 0, 6)}"
+    )
+  }
+
+  app_builder_base_role_bindings = {
+    for pair in setproduct(local.app_builder_targets, local.cloudbuild_base_roles) :
+    "${pair[0]}:${pair[1]}" => {
+      app  = pair[0]
+      role = pair[1]
+    }
+  }
+
+  velaux_webhook_cf_secret_bindings = local.velaux_webhook_access_enabled ? {
+    for pair in setproduct(local.velaux_webhook_apps, keys(local.velaux_webhook_cf_secrets)) :
+    "${pair[0]}:${pair[1]}" => {
+      app        = pair[0]
+      secret_key = pair[1]
+    }
+  } : {}
+
+  prod_deploy_target_apps = toset([
+    for k, _ in local.prod_deploy_apps : local.app_build_configs[k].target_app
+  ])
+
+  script_consumer_target_apps = setunion(
+    local.velaux_webhook_access_enabled ? local.velaux_webhook_apps : toset([]),
+    local.prod_deploy_target_apps,
+  )
 
   # 同一 GitHub リポジトリ（例: robopolice と robopolice-worker）は 1 つの Gen 2 Repository リソースを共用する。
   # k == target_app となるキーを代表に選び、既存 state の google_cloudbuildv2_repository.app["robopolice"] を維持する。
@@ -108,7 +149,8 @@ resource "google_artifact_registry_repository" "apps" {
   format        = "DOCKER"
 
   # イメージの無制限蓄積を防ぎストレージ課金を抑える。
-  # :latest タグと直近 5 世代は常に残し、それ以外で 30 日経過した古いタグ・未タグを削除する。
+  # BuildKit キャッシュ用 :cache（および旧 :latest）タグと直近 5 世代は常に残し、
+  # それ以外で 30 日経過した古いタグ・未タグを削除する。
   cleanup_policy_dry_run = false
 
   cleanup_policies {
@@ -116,7 +158,7 @@ resource "google_artifact_registry_repository" "apps" {
     action = "KEEP"
     condition {
       tag_state    = "TAGGED"
-      tag_prefixes = ["latest"]
+      tag_prefixes = ["cache", "latest"]
     }
   }
 
@@ -141,49 +183,84 @@ resource "google_artifact_registry_repository" "apps" {
 }
 
 # =============================================================================
-# アプリビルド専用の最小権限サービスアカウント（app-builder-sa）
+# アプリ（target_app）別の最小権限サービスアカウント（app-bld-<app>）
 # =============================================================================
-resource "google_service_account" "app_builder_sa" {
-  account_id   = "app-builder-sa"
-  display_name = "Cloud Build Application Image Builder"
+resource "google_service_account" "app_builder" {
+  for_each = local.app_builder_targets
+
+  account_id   = local.app_builder_account_ids[each.key]
+  display_name = "Cloud Build Application Image Builder (${each.key})"
+
+  lifecycle {
+    precondition {
+      condition = (
+        can(regex("^[a-z]([-a-z0-9]{4,28}[a-z0-9])$", local.app_builder_account_ids[each.key])) &&
+        length(values(local.app_builder_account_ids)) == length(distinct(values(local.app_builder_account_ids)))
+      )
+      error_message = "app_builder の account_id が GCP の命名規則（6〜30 文字・[a-z]([-a-z0-9]*[a-z0-9])）を満たしていないか重複しています。"
+    }
+  }
 
   depends_on = [google_project_service.enabled_apis]
 }
 
+moved {
+  from = google_service_account.app_builder_sa
+  to   = google_service_account.app_builder["robopolice"]
+}
+
 # apps リポジトリだけに書き込みを限定する（config-sync-repo への書換を構造的に防ぐ）
 resource "google_artifact_registry_repository_iam_member" "app_builder_ar_writer" {
+  for_each = local.app_builder_targets
+
   project    = var.project_id
   location   = google_artifact_registry_repository.apps.location
   repository = google_artifact_registry_repository.apps.name
   role       = "roles/artifactregistry.writer"
-  member     = "serviceAccount:${google_service_account.app_builder_sa.email}"
+  member     = "serviceAccount:${google_service_account.app_builder[each.key].email}"
+}
+
+moved {
+  from = google_artifact_registry_repository_iam_member.app_builder_ar_writer
+  to   = google_artifact_registry_repository_iam_member.app_builder_ar_writer["robopolice"]
 }
 
 resource "google_project_iam_member" "app_builder_base_roles" {
-  for_each = local.cloudbuild_base_roles
+  for_each = local.app_builder_base_role_bindings
 
   project = var.project_id
-  role    = each.key
-  member  = "serviceAccount:${google_service_account.app_builder_sa.email}"
+  role    = each.value.role
+  member  = "serviceAccount:${google_service_account.app_builder[each.value.app].email}"
 }
 
 moved {
   from = google_project_iam_member.app_builder_log_writer
-  to   = google_project_iam_member.app_builder_base_roles["roles/logging.logWriter"]
+  to   = google_project_iam_member.app_builder_base_roles["robopolice:roles/logging.logWriter"]
 }
 
 moved {
   from = google_project_iam_member.app_builder_repo_token_reader
-  to   = google_project_iam_member.app_builder_base_roles["roles/cloudbuild.readTokenAccessor"]
+  to   = google_project_iam_member.app_builder_base_roles["robopolice:roles/cloudbuild.readTokenAccessor"]
+}
+
+moved {
+  from = google_project_iam_member.app_builder_base_roles["roles/logging.logWriter"]
+  to   = google_project_iam_member.app_builder_base_roles["robopolice:roles/logging.logWriter"]
+}
+
+moved {
+  from = google_project_iam_member.app_builder_base_roles["roles/cloudbuild.readTokenAccessor"]
+  to   = google_project_iam_member.app_builder_base_roles["robopolice:roles/cloudbuild.readTokenAccessor"]
 }
 
 # =============================================================================
-# Dev 自動デプロイ用 Secret Manager（app-builder-sa 限定、ESO からは読めない）
+# Dev 自動デプロイ用 Secret Manager（アプリ別ビルダー SA 限定、ESO からは読めない）
 #
 # - velaux-webhook-cf-client-id / velaux-webhook-cf-client-secret:
-#     cloudflare-access.tf が作成した Service Token を Terraform が自動投入する。
+#     cloudflare-access.tf が作成した Service Token を Terraform が自動投入する（secret_data_wo 使用）。
 # - velaux-webhook-<app>:
 #     各アプリの VelaUX Webhook トリガーのトークンを格納する「器」。
+#     該当アプリ専用の app_builder[<app>] だけに secretAccessor を付与し、アプリ間の横移動を防ぐ。
 #     VelaUX UI（トリガー一覧）から取得したトークンを 1 度だけ手動登録する。
 #     未登録のあいだは notify-velaux ステップが安全にスキップするためビルド自体は失敗しない。
 # =============================================================================
@@ -206,20 +283,25 @@ resource "google_secret_manager_secret_version" "velaux_webhook_cf" {
   for_each = local.velaux_webhook_cf_secrets
 
   secret = google_secret_manager_secret.velaux_webhook_cf[each.key].id
-  secret_data = (
+  secret_data_wo = (
     each.key == "client_id"
     ? cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].client_id
     : cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].client_secret
   )
+  secret_data_wo_version = 1
+
+  lifecycle {
+    replace_triggered_by = [cloudflare_zero_trust_access_service_token.cloudbuild_velaux_webhook[0].id]
+  }
 }
 
 resource "google_secret_manager_secret_iam_member" "app_builder_cf_secret" {
-  for_each = local.velaux_webhook_cf_secrets
+  for_each = local.velaux_webhook_cf_secret_bindings
 
   project   = var.project_id
-  secret_id = google_secret_manager_secret.velaux_webhook_cf[each.key].secret_id
+  secret_id = google_secret_manager_secret.velaux_webhook_cf[each.value.secret_key].secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
+  member    = "serviceAccount:${google_service_account.app_builder[each.value.app].email}"
 }
 
 moved {
@@ -244,12 +326,22 @@ moved {
 
 moved {
   from = google_secret_manager_secret_iam_member.app_builder_cf_client_id[0]
-  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["client_id"]
+  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["robopolice:client_id"]
 }
 
 moved {
   from = google_secret_manager_secret_iam_member.app_builder_cf_client_secret[0]
-  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["client_secret"]
+  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["robopolice:client_secret"]
+}
+
+moved {
+  from = google_secret_manager_secret_iam_member.app_builder_cf_secret["client_id"]
+  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["robopolice:client_id"]
+}
+
+moved {
+  from = google_secret_manager_secret_iam_member.app_builder_cf_secret["client_secret"]
+  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["robopolice:client_secret"]
 }
 
 resource "google_secret_manager_secret" "app_velaux_webhook" {
@@ -273,26 +365,31 @@ resource "google_secret_manager_secret_iam_member" "app_builder_velaux_webhook" 
   project   = var.project_id
   secret_id = google_secret_manager_secret.app_velaux_webhook[each.key].secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
+  member    = "serviceAccount:${google_service_account.app_builder[each.key].email}"
 }
 
-# 本番イメージ自動更新有効アプリ（prod_deploy_components 指定時）向けに、
+# 本番イメージ自動更新有効アプリ（prod_deploy_components 指定時）の専用ビルダー SA のみに、
 # 既存の vela-promote-github-token（k8s-platform の Contents / Pull requests: RW）の
-# 読み取り権限だけを app-builder-sa へ単一 Secret 単位で付与する。
+# 読み取り権限だけを単一 Secret 単位で付与する（既定 prod_deploy_mode="pr" で PR 経由に制限）。
 resource "google_secret_manager_secret_iam_member" "app_builder_prod_deploy_github_token" {
-  count = length(local.prod_deploy_apps) > 0 ? 1 : 0
+  for_each = local.prod_deploy_target_apps
 
   project   = var.project_id
   secret_id = google_secret_manager_secret.static["vela-promote-github-token"].secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.app_builder_sa.email}"
+  member    = "serviceAccount:${google_service_account.app_builder[each.key].email}"
+}
+
+moved {
+  from = google_secret_manager_secret_iam_member.app_builder_prod_deploy_github_token[0]
+  to   = google_secret_manager_secret_iam_member.app_builder_prod_deploy_github_token["robopolice"]
 }
 
 # =============================================================================
 # Cloud Build 後処理スクリプト専用 GCS バケット（<project>-app-build-scripts）
 #
 # - storage.tf の restic バケットや state-bucket.tf の tfstate バケットとは完全に分離し、
-#   app-builder-sa へはこのバケット限定の roles/storage.objectViewer（読取専用）のみを付与する。
+#   後処理スクリプトを使うアプリのビルダー SA へこのバケット限定の roles/storage.objectViewer のみを付与する。
 # - オブジェクト名に SHA-256 先頭 12 桁を含め create_before_destroy = true とすることで、
 #   terraform apply 中に実行中のビルドと SHA-256 検証が競合するのを防ぐ。
 # =============================================================================
@@ -315,11 +412,16 @@ resource "google_storage_bucket" "app_build_scripts" {
 }
 
 resource "google_storage_bucket_iam_member" "app_builder_scripts_viewer" {
-  count = local.app_build_scripts_enabled ? 1 : 0
+  for_each = local.app_build_scripts_enabled ? local.script_consumer_target_apps : toset([])
 
   bucket = google_storage_bucket.app_build_scripts[0].name
   role   = "roles/storage.objectViewer"
-  member = "serviceAccount:${google_service_account.app_builder_sa.email}"
+  member = "serviceAccount:${google_service_account.app_builder[each.key].email}"
+}
+
+moved {
+  from = google_storage_bucket_iam_member.app_builder_scripts_viewer[0]
+  to   = google_storage_bucket_iam_member.app_builder_scripts_viewer["robopolice"]
 }
 
 resource "google_storage_bucket_object" "notify_velaux_script" {
@@ -372,7 +474,7 @@ resource "google_cloudbuild_trigger" "app_build" {
   location        = var.region
   description     = "Build ${local.app_build_configs[each.key].owner}/${each.value.github_repo} and push to Artifact Registry (apps/${each.key})"
   disabled        = each.value.disabled
-  service_account = google_service_account.app_builder_sa.id
+  service_account = google_service_account.app_builder[local.app_build_configs[each.key].target_app].id
   included_files  = length(each.value.included_files) > 0 ? each.value.included_files : null
   ignored_files   = length(each.value.ignored_files) > 0 ? each.value.ignored_files : null
 
@@ -392,15 +494,15 @@ resource "google_cloudbuild_trigger" "app_build" {
     content {
       timeout = each.value.build_timeout
 
-      # 前回の :latest をキャッシュ用にベストエフォート取得（初回ビルド時は未存在のため失敗を許容）
+      # 前回の :cache をレイヤーキャッシュ用にベストエフォート取得（初回ビルド時は未存在のため失敗を許容）
       step {
         id            = "pull-cache"
         name          = "gcr.io/cloud-builders/docker"
-        args          = ["pull", local.app_build_configs[each.key].latest_image]
+        args          = ["pull", local.app_build_configs[each.key].cache_image]
         allow_failure = true
       }
 
-      # BuildKit で linux/amd64 イメージをビルドし、コミット固定タグ (:sha-$COMMIT_SHA) と :latest を付与する
+      # BuildKit で linux/amd64 イメージをビルドし、コミット固定タグ (:sha-$COMMIT_SHA) とキャッシュ用 :cache を付与する
       step {
         id   = "build"
         name = "gcr.io/cloud-builders/docker"
@@ -411,13 +513,13 @@ resource "google_cloudbuild_trigger" "app_build" {
           "--build-arg",
           "BUILDKIT_INLINE_CACHE=1",
           "--cache-from",
-          local.app_build_configs[each.key].latest_image,
+          local.app_build_configs[each.key].cache_image,
           "-f",
           each.value.dockerfile,
           "-t",
           local.app_build_configs[each.key].sha_image,
           "-t",
-          local.app_build_configs[each.key].latest_image,
+          local.app_build_configs[each.key].cache_image,
           each.value.context,
         ]
       }
@@ -436,9 +538,9 @@ resource "google_cloudbuild_trigger" "app_build" {
       dynamic "step" {
         for_each = local.app_build_configs[each.key].enable_eager_push ? [1] : []
         content {
-          id   = "push-latest"
+          id   = "push-cache"
           name = "gcr.io/cloud-builders/docker"
-          args = ["push", local.app_build_configs[each.key].latest_image]
+          args = ["push", local.app_build_configs[each.key].cache_image]
         }
       }
 
@@ -449,7 +551,7 @@ resource "google_cloudbuild_trigger" "app_build" {
           id         = "notify-velaux"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
           entrypoint = local.cloud_sdk_python
-          wait_for   = ["push-sha", "push-latest"]
+          wait_for   = ["push-sha", "push-cache"]
           secret_env = [
             "CF_ACCESS_CLIENT_ID",
             "CF_ACCESS_CLIENT_SECRET",
@@ -470,14 +572,15 @@ resource "google_cloudbuild_trigger" "app_build" {
       }
 
       # Dev 環境の起動有無に関わらず、k8s-platform 側（components/apps/<target_app>/base/application.yaml と _result.json）の
-      # イメージを :sha-$COMMIT_SHA へ更新する（prod_deploy_mode="pr" で PR 作成・更新、"direct" で main へ直接コミット）
+      # イメージを Artifact Registry から解決した不変ダイジェスト付き :sha-$COMMIT_SHA@sha256:<digest> へ更新する
+      # （prod_deploy_mode="pr" で PR 作成・更新、"direct" で main へ直接コミット）
       dynamic "step" {
         for_each = local.app_build_configs[each.key].enable_prod_sync ? [1] : []
         content {
           id         = "sync-prod-image"
           name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
           entrypoint = local.cloud_sdk_python
-          wait_for   = ["push-sha", "push-latest"]
+          wait_for   = ["push-sha", "push-cache"]
           env = [
             "SCRIPT_URI=gs://${google_storage_bucket.app_build_scripts[0].name}/${google_storage_bucket_object.sync_prod_image_script[0].name}",
             "SCRIPT_SHA256=${local.build_scripts["sync_prod_image"].sha256}",
@@ -514,7 +617,7 @@ resource "google_cloudbuild_trigger" "app_build" {
       # Cloud Build が両タグを Artifact Registry (apps) へ push し、ダイジェストをビルド結果に記録する
       images = [
         local.app_build_configs[each.key].sha_image,
-        local.app_build_configs[each.key].latest_image,
+        local.app_build_configs[each.key].cache_image,
       ]
 
       options {

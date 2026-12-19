@@ -9,6 +9,7 @@ resources:
   - external-secret.yaml
   - cloud-sql-proxy.yaml
   - zenoh.yaml
+  - networkpolicy.yaml
 
 # NOTE: top-level の namespace: は設定しない。設定すると velaux-sync.yaml
 #       (namespace: velaux-store) まで prod-robopolice に書き換わってしまうため、

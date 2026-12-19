@@ -212,6 +212,7 @@ spec:
                   - namespaceSelector:
                       matchLabels:
                         usage.oam.dev/runtime: "target"
+                        wax100.io/cross-dev-access: "true"
                       matchExpressions:
                         - key: app.kubernetes.io/managed-by
                           operator: DoesNotExist

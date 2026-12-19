@@ -30,7 +30,7 @@ data:
 
     parameter: {
     	name: string
-    	namespace?: string &
+    	namespace: string & !="" &
     		!="velaux-store" & !="vela-system" & !="infra" &
     		!="kube-system" & !="kube-public" & !="kube-node-lease" &
     		!="kyverno" & !="external-secrets" & !="reloader" &
@@ -47,10 +47,8 @@ data:
     		apiVersion: parameter.apiVersion
     		kind:       parameter.kind
     		metadata: {
-    			name: parameter.name
-    			if parameter.namespace != _|_ {
-    				namespace: parameter.namespace
-    			}
+    			name:      parameter.name
+    			namespace: parameter.namespace
     		}
     	}
     	if parameter.cluster != _|_ {
@@ -104,7 +102,14 @@ data:
 
     parameter: {
     	appName: string
-    	appNs:   string
+    	appNs:   string & !="" &
+    		!="velaux-store" & !="vela-system" & !="infra" &
+    		!="kube-system" & !="kube-public" & !="kube-node-lease" &
+    		!="kyverno" & !="external-secrets" & !="reloader" &
+    		!="headlamp" & !="dev-access" &
+    		!="config-management-system" & !="config-management-monitoring" &
+    		!="resource-group-system" & !="default" &
+    		!~"^(kube|gke|gmp|config-management)-"
     }
 
     resources: ql.#ListResourcesInApp & {
@@ -205,10 +210,17 @@ data:
     )
 
     parameter: {
-    	name:      string
-    	namespace: string
-    	cluster:   *"" | string
-    	type:      "deployment" | "statefulset" | "pod"
+    	name: string
+    	namespace: string & !="" &
+    		!="velaux-store" & !="vela-system" & !="infra" &
+    		!="kube-system" & !="kube-public" & !="kube-node-lease" &
+    		!="kyverno" & !="external-secrets" & !="reloader" &
+    		!="headlamp" & !="dev-access" &
+    		!="config-management-system" & !="config-management-monitoring" &
+    		!="resource-group-system" & !="default" &
+    		!~"^(kube|gke|gmp|config-management)-"
+    	cluster: *"" | string
+    	type:    "deployment" | "statefulset" | "pod"
     }
 
     schema: {
@@ -271,9 +283,16 @@ data:
     )
 
     parameter: {
-    	name:      string
-    	namespace: string
-    	cluster:   *"" | string
+    	name: string
+    	namespace: string & !="" &
+    		!="velaux-store" & !="vela-system" & !="infra" &
+    		!="kube-system" & !="kube-public" & !="kube-node-lease" &
+    		!="kyverno" & !="external-secrets" & !="reloader" &
+    		!="headlamp" & !="dev-access" &
+    		!="config-management-system" & !="config-management-monitoring" &
+    		!="resource-group-system" & !="default" &
+    		!~"^(kube|gke|gmp|config-management)-"
+    	cluster: *"" | string
     }
 
     pod: ql.#Read & {
@@ -372,7 +391,7 @@ data:
     		!~"^(kube|gke|gmp|config-management)-"
     	cluster: *"" | string
     }
-    if parameter.type == "configMap" {
+    if parameter.type == "configMap" || parameter.type == "pvc" {
     	parameter: namespace: !=""
     }
 
@@ -454,10 +473,24 @@ data:
     )
 
     parameter: {
-    	appName:    string
-    	appNs:      string
-    	cluster?:   string
-    	clusterNs?: string
+    	appName: string
+    	appNs:   string & !="" &
+    		!="velaux-store" & !="vela-system" & !="infra" &
+    		!="kube-system" & !="kube-public" & !="kube-node-lease" &
+    		!="kyverno" & !="external-secrets" & !="reloader" &
+    		!="headlamp" & !="dev-access" &
+    		!="config-management-system" & !="config-management-monitoring" &
+    		!="resource-group-system" & !="default" &
+    		!~"^(kube|gke|gmp|config-management)-"
+    	cluster?: string
+    	clusterNs?: string &
+    		!="velaux-store" & !="vela-system" & !="infra" &
+    		!="kube-system" & !="kube-public" & !="kube-node-lease" &
+    		!="kyverno" & !="external-secrets" & !="reloader" &
+    		!="headlamp" & !="dev-access" &
+    		!="config-management-system" & !="config-management-monitoring" &
+    		!="resource-group-system" & !="default" &
+    		!~"^(kube|gke|gmp|config-management)-"
     }
 
     resources: ql.#ListResourcesInApp & {

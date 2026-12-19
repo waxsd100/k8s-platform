@@ -60,14 +60,15 @@ locals {
   ]
 
   # Cloudflare Access 保護対象アプリのトンネルルール（*.apps_domain より前に配置）。
-  # bypass_paths は完全一致（^/path$）または明示的前方一致（/path/* -> ^/path/.*$）のみ Access 検証なしで
-  # ingress-nginx へ流し、同一ホストのその他すべてのパスは cloudflared 側でも Access JWT（aud_tag）を強制検証する。
+  # bypass_paths は完全一致（^/path$）または明示的前方一致（/path/* -> ^/path/[A-Za-z0-9/_-]*$）のみ Access 検証なしで
+  # ingress-nginx へ流し（`.` や `%` を拒否して ../・%2e%2e 等のパストラバーサルによる Access JWT 検証回避を防ぐ）、
+  # 同一ホストのその他すべてのパスは cloudflared 側でも Access JWT（aud_tag）を強制検証する。
   protected_app_ingress_rules = flatten([
     for k in sort(keys(local.protected_app_targets)) : concat(
       [
         for p in local.protected_app_targets[k].bypass_paths : {
           hostname = local.protected_app_targets[k].hostname
-          path     = endswith(p, "/*") ? "^${trimsuffix(p, "*")}.*$" : "^${p}$"
+          path     = endswith(p, "/*") ? "^${trimsuffix(p, "*")}[A-Za-z0-9/_-]*$" : "^${p}$"
           service  = local.nginx_service
         }
       ],
@@ -123,12 +124,17 @@ data "cloudflare_zero_trust_tunnel_cloudflared_token" "main" {
 }
 
 # cloudflared が読むトークン。ESO がこのシークレットをクラスタに同期する。
-# 手でダッシュボードからコピーしてくる必要はない。
+# 手でダッシュボードからコピーしてくる必要はない。secret_data_wo（write-only）で SecretVersion 側の state 平文保持を避ける。
 resource "google_secret_manager_secret_version" "cloudflared_tunnel_token" {
   count = local.manage_tunnel ? 1 : 0
 
-  secret      = google_secret_manager_secret.static["cloudflared-tunnel-token"].id
-  secret_data = data.cloudflare_zero_trust_tunnel_cloudflared_token.main[0].token
+  secret                 = google_secret_manager_secret.static["cloudflared-tunnel-token"].id
+  secret_data_wo         = data.cloudflare_zero_trust_tunnel_cloudflared_token.main[0].token
+  secret_data_wo_version = 1
+
+  lifecycle {
+    replace_triggered_by = [cloudflare_zero_trust_tunnel_cloudflared.main[0].id]
+  }
 }
 
 # -----------------------------------------------------------------------------

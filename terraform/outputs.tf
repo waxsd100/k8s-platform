@@ -24,8 +24,13 @@ output "apps_registry_url" {
 }
 
 output "app_build_images" {
-  description = "Cloud Build トリガーでビルドされるアプリ別のイメージ URL（:latest または :sha-<commit> を付けて指定）"
+  description = "Cloud Build トリガーでビルドされるアプリ別のイメージ URL（:sha-<commit>@sha256:<digest> を付けて指定。レイヤーキャッシュは :cache）"
   value       = { for k, _ in var.app_build_triggers : k => "${local.apps_registry_prefix}/${k}" }
+}
+
+output "app_builder_service_accounts" {
+  description = "アプリ（target_app）ごとの Cloud Build 専用ビルダー ServiceAccount メールアドレス一覧"
+  value       = { for k, sa in google_service_account.app_builder : k => sa.email }
 }
 
 output "app_velaux_webhook_secrets" {

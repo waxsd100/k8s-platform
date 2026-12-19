@@ -134,6 +134,7 @@ spec:
     matchLabels:
       app: manifest-backup
   policyTypes:
+    - Ingress
     - Egress
   egress:
     - to:
@@ -144,6 +145,216 @@ spec:
         - port: 8000
           protocol: TCP
     # GKE コントロールプレーン API (terraform/variables.tf の master_ipv4_cidr_block)
+    - to:
+        - ipBlock:
+            cidr: 172.16.0.0/28
+      ports:
+        - port: 443
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rest-server-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: rest-server
+  policyTypes:
+    - Egress
+  egress:
+    # GCS FUSE CSI サイドカーの Workload Identity トークン取得 (GKE メタデータサーバ)
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - port: 80
+          protocol: TCP
+    # Google Cloud Storage API (RFC1918 / リンクローカル除外)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - port: 443
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restic-maintenance-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: restic-maintenance
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # GCS FUSE CSI サイドカーの Workload Identity トークン取得
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - port: 80
+          protocol: TCP
+    # Google Cloud Storage API (RFC1918 / リンクローカル除外)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - port: 443
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-backup-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: db-backup
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rest-server
+      ports:
+        - port: 8000
+          protocol: TCP
+    # GKE コントロールプレーン API (kubectl get pods / kubectl exec)
+    - to:
+        - ipBlock:
+            cidr: 172.16.0.0/28
+      ports:
+        - port: 443
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pvc-backup-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: pvc-backup
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # GKE コントロールプレーン API のみ (実データ転送は pvc-backup-mover が担当)
+    - to:
+        - ipBlock:
+            cidr: 172.16.0.0/28
+      ports:
+        - port: 443
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+        - ipBlock:
+            cidr: 169.254.20.10/32
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backup-watchdog-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: backup-watchdog
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # GKE コントロールプレーン API のみ (CronJob 状態の監視のみ)
     - to:
         - ipBlock:
             cidr: 172.16.0.0/28
