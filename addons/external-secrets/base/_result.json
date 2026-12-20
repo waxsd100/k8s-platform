@@ -37043,6 +37043,14 @@
                   "k8s-app": "konnectivity-agent"
                 }
               }
+            },
+            {
+              "podSelector": {
+                "matchLabels": {
+                  "app.kubernetes.io/instance": "external-secrets",
+                  "app.kubernetes.io/name": "external-secrets-webhook"
+                }
+              }
             }
           ],
           "ports": [
@@ -37105,7 +37113,33 @@
         {
           "ports": [
             {
+              "port": 443,
+              "protocol": "TCP"
+            },
+            {
+              "port": 10250,
+              "protocol": "TCP"
+            }
+          ],
+          "to": [
+            {
+              "podSelector": {
+                "matchLabels": {
+                  "app.kubernetes.io/instance": "external-secrets",
+                  "app.kubernetes.io/name": "external-secrets-webhook"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ports": [
+            {
               "port": 80,
+              "protocol": "TCP"
+            },
+            {
+              "port": 8080,
               "protocol": "TCP"
             }
           ],
@@ -37113,6 +37147,25 @@
             {
               "ipBlock": {
                 "cidr": "169.254.169.254/32"
+              }
+            }
+          ]
+        },
+        {
+          "ports": [
+            {
+              "port": 987,
+              "protocol": "TCP"
+            },
+            {
+              "port": 988,
+              "protocol": "TCP"
+            }
+          ],
+          "to": [
+            {
+              "ipBlock": {
+                "cidr": "169.254.169.252/32"
               }
             }
           ]

@@ -45,6 +45,11 @@ spec:
           podSelector:
             matchLabels:
               k8s-app: konnectivity-agent
+        # external-secrets-webhook 自身の定期 TLS 証明書疎通検査 (--check-interval=5m / /readyz)
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: external-secrets-webhook
+              app.kubernetes.io/instance: external-secrets
       ports:
         - protocol: TCP
           port: 10250
@@ -66,13 +71,34 @@ spec:
       ports:
         - protocol: TCP
           port: 443
-    # GKE Workload Identity メタデータサーバ (Secret Manager 認証用)
+    # external-secrets-webhook 自身の Service (443 -> Pod 10250) への TLS 疎通検査
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: external-secrets-webhook
+              app.kubernetes.io/instance: external-secrets
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 10250
+    # GKE Workload Identity メタデータサーバ (Dataplane V2 は :80 -> :8080 変換後に Egress 判定される)
     - to:
         - ipBlock:
             cidr: 169.254.169.254/32
       ports:
         - protocol: TCP
           port: 80
+        - protocol: TCP
+          port: 8080
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.252/32
+      ports:
+        - protocol: TCP
+          port: 987
+        - protocol: TCP
+          port: 988
     # DNS
     - to:
         - namespaceSelector:

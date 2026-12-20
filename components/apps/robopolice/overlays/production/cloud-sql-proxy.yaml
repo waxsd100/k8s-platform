@@ -48,6 +48,7 @@ spec:
         wax100.io/backup: "false"
     spec:
       serviceAccountName: cloud-sql-proxy
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
