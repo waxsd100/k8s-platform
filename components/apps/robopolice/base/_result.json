@@ -152,6 +152,19 @@
                 }
               },
               {
+                "name": "OMIKUJI_API_URL",
+                "value": "https://app.cotogoto.ai/webapi/noby.json"
+              },
+              {
+                "name": "OMIKUJI_API_KEY",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "OMIKUJI_API_KEY",
+                    "name": "robopolice-secret"
+                  }
+                }
+              },
+              {
                 "name": "PGHOST",
                 "value": "robopolice-postgres"
               },
