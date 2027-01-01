@@ -93,7 +93,7 @@ helmCharts:
           enabled: true
         certManager:
           enabled: false
-      # platform-pool (4 GiB Spot VM) 上での OOM を防ぐため Helm キャッシュ上限を 64 MiB に制限する。
+      # 統合 Spot プール（apps-pool）上での OOM を防ぐため Helm キャッシュ上限を 64 MiB に制限する。
       helmCache:
         maxBytes: 67108864
       # SSRF 対策 (プライベート IP / Workflow HTTP 遮断) を維持しつつ、
@@ -125,11 +125,15 @@ helmCharts:
           cpu: 500m
           memory: 512Mi
       nodeSelector:
-        workload-type: platform
+        workload-type: app
       tolerations:
         - key: "cloud.google.com/gke-spot"
           operator: "Equal"
           value: "true"
+          effect: "NoSchedule"
+        - key: "sandbox.gke.io/runtime"
+          operator: "Equal"
+          value: "gvisor"
           effect: "NoSchedule"
 
 patches:
@@ -309,6 +313,7 @@ patches:
       spec:
         template:
           spec:
+            priorityClassName: platform-core
             containers:
               - name: kubevela
                 volumeMounts:

@@ -154,14 +154,12 @@ resource "google_container_cluster" "primary" {
   # NOTE: enabled = false で Node Auto-Provisioning (NAP) を無効にしている。
   #       NAP が有効だと、既存プールに収まらない Pod のために GKE が独自の
   #       ノードプール（Spot ではない通常 VM）を勝手に作りうるため。
-  #       ノードプールは system / platform / apps の 3 つに限定する。
+  #       ノードプールは system / apps の 2 つに限定する。
   #
   # NOTE: resource_limits は置かない。以前は cpu 16 / memory 64 を「保険」として
   #       書いていたが、この上限は **手動で作ったノードプールも含めた合計**に効く
   #       (GKE のドキュメント: "applies to the sum of CPU cores across all of the
   #       node pools in the cluster, including manually created node pools")。
-  #       各プールの上限の合計は vCPU 18 (system 6 / platform 6 / apps 6)
-  #       なので、16 だと全プールを使い切る前に黙って頭打ちになっていた。
   #       上限は各プールの max_node_count で管理する。
   cluster_autoscaling {
     enabled             = false
@@ -178,7 +176,7 @@ resource "google_container_cluster" "primary" {
 # =============================================================================
 # ノードプール
 #
-# 3 プールとも共通:
+# 2 プールとも共通:
 #   - ノード SA は最小権限の専用 SA (iam.tf の gke-node)。
 #     Compute Engine の既定 SA は Editor を持ちうるため使わない。apps-pool には
 #     利用者が VelaUX（KubeVela）経由で投入した任意のコンテナが載る。
@@ -188,7 +186,7 @@ resource "google_container_cluster" "primary" {
 #   - node_count は autoscaling と併用しない。併用するとオートスケーラが増やした
 #     ノードを次の plan が「余分」と判断し、apply で落としてしまう。
 #   - Spot プールには cloud.google.com/gke-spot=true:NoSchedule の taint を付け、
-#     toleration を持たない Pod を載せない（注入は Kyverno が行う）。
+#     toleration を持たない Pod を載せない（アプリへの注入は Kyverno が行う）。
 #   - セキュアブートを有効にする（shielded_instance_config）。署名の無いカーネルモジュールや
 #     ブートローダを読み込ませず、ノードに入られても起動経路に居座られにくくする。
 #     変更はノードプールの作り直しになる。
@@ -206,6 +204,7 @@ locals {
 
 # システム用ノードプール（通常 VM）
 # 停止を許容しないもの: kube-system、cloudflared、ingress-nginx。
+# GKE Sandbox (gVisor) 利用時は Sandbox 無効のプールが最低 1 つ必要なため残す。
 resource "google_container_node_pool" "system_pool" {
   name     = "system-pool"
   cluster  = google_container_cluster.primary.name
@@ -219,7 +218,7 @@ resource "google_container_node_pool" "system_pool" {
 
   autoscaling {
     total_min_node_count = 1
-    total_max_node_count = 3
+    total_max_node_count = 2
   }
 
   management {
@@ -254,99 +253,32 @@ resource "google_container_node_pool" "system_pool" {
   }
 }
 
-# プラットフォーム用ノードプール（Spot / 単一プール）
-# KubeVela (vela-core / VelaUX), Config Sync, Kyverno, External Secrets, Reloader, 昇格・スナップショット用。
+# 統合 Spot ノードプール（プラットフォーム基盤 + アプリケーション / GKE Sandbox 有効）
+# KubeVela (vela-core / VelaUX), Config Sync, Kyverno, External Secrets, Reloader, 昇格・バックアップ用と、
+# KubeVela（VelaUX / GitOps）がデプロイするアプリケーション（dev / prod-*）および dev-access を同居させる。
 # （cloudflared と ingress-nginx は停止を許容しないため system-pool に置いている）
-# taint により、toleration を持たない一般のアプリ Pod は載らない。
 #
-# NOTE: 以前は xs/sm/md/lg の 4 ティアに分けていたが、単一プールに戻した。
-#       Cluster Autoscaler は「A プールを空けるために B プールを増やす」ことを
-#       しない。縮退の判定は **今あるノード**に載せ替えられるかだけで行う。
-#       そのため最小 0 のプールが並んでいると、いったん各プールに散った Pod を
-#       寄せ直す経路が無く、Spot の回収でプールが入れ替わるたびにノードが
-#       増える一方になり、全プールが上限に張り付いたまま戻らなくなる。
-#       プールを 1 つにすれば同一プール内で自由に載せ替えられ、素直に縮退する。
+# 旧 platform-pool を廃止して 2 プール構成に統合したことで、ノード固定費と DaemonSet の
+# オーバーヘッドを抑えつつ、同一プール内で Cluster Autoscaler が素直に縮退できるようにしている。
+# 役割の識別は Namespace ラベル wax100.io/tier (platform / app) で行う。
+# 基盤 Pod には PriorityClass platform-core を付与してメモリ逼迫時にアプリより先に守る。
 #
-#       常駐 Pod の要求合計は概ね cpu 650m / memory 1.5Gi。e2-custom-2-4096
-#       (cpu 2 / memory 4Gi) なら通常時 1 台に収まる。
-resource "google_container_node_pool" "platform_pool" {
-  name     = "platform-pool"
-  cluster  = google_container_cluster.primary.name
-  location = var.zone
-
-  # 最小の 1 台で立てる（理由は system-pool と同じ）。apps-pool は 0 台から始めてよい。
-  initial_node_count = 1
-
-  autoscaling {
-    total_min_node_count = 1
-    total_max_node_count = var.platform_pool_max_nodes
-  }
-
-  management {
-    auto_repair  = true
-    auto_upgrade = true
-  }
-
-  upgrade_settings {
-    max_surge       = local.node_pool_defaults.max_surge
-    max_unavailable = local.node_pool_defaults.max_unavailable
-  }
-
-  node_config {
-    service_account = google_service_account.gke_node.email
-    oauth_scopes    = local.node_oauth_scopes
-
-    machine_type = var.platform_pool_machine_type
-    spot         = true
-    disk_type    = local.node_pool_defaults.disk_type
-    disk_size_gb = local.node_pool_defaults.disk_size_gb
-    labels = {
-      workload-type = "platform"
-      node-pool     = "platform-pool"
-    }
-    taint {
-      key    = "cloud.google.com/gke-spot"
-      value  = "true"
-      effect = "NO_SCHEDULE"
-    }
-    workload_metadata_config {
-      mode = "GKE_METADATA"
-    }
-
-    shielded_instance_config {
-      enable_secure_boot          = true
-      enable_integrity_monitoring = true
-    }
-  }
-}
-
-
-# アプリケーション用ノードプール（Spot）
-# KubeVela（VelaUX / GitOps）がデプロイするアプリケーションの実行先。
-#
-# KubeVela（VelaUX / GitOps）が生成する Pod は toleration も nodeSelector も持たないが、
-# Kyverno の ClusterPolicy (clusterpolicy-app-scheduling.yaml) が
-# アプリ用 Namespace の Pod に対して
-#   nodeSelector: workload-type=app
-#   toleration : cloud.google.com/gke-spot
-# を注入する。これにより
-#   - アプリは system-pool / platform-pool に載らない
-#   - Spot ノードを使うのでコストを抑えられる
-# の両方を満たす。
-#
-# GKE Sandbox（gVisor）を有効にしている。dev（VelaUX で作成した Namespace）の Pod は Kyverno が
-# runtimeClassName: gvisor を付け、ノードのカーネルとの間にもう 1 段のカーネル（gVisor）を挟んで
-# 動かす。dev のコンテナが破られても、同じノードの本番の Pod やノードには直接届かない。
-# 本番の Pod は通常どおり（gVisor なし）動かし、GKE が付ける sandbox.gke.io/runtime=gvisor の
-# taint は Kyverno が付ける toleration で許容する。ノードを分けないので費用は変わらない。
-# sandbox_config の変更はノードプールの作り直しになる（数分、アプリが止まる）。
+# GKE Sandbox（gVisor）を有効にしている。Kyverno（run-dev-in-gvisor）が dev の Pod すべてと、
+# 本番（prod-*）の Pod（wax100.io/sandbox: "false" でオプトアウト可）に runtimeClassName: gvisor を
+# 付け、アプリからホストカーネル・同居する基盤 Pod への脱出経路を塞ぐ。
+# 基盤 Pod（GCS FUSE 等を使用）と dev-access 中継 Pod は gVisor なしで動かすが、GKE が付ける
+# sandbox.gke.io/runtime=gvisor の taint を toleration で許容して同居させる。
+# sandbox_config や machine_type の変更はノードプールの作り直しになる（数分、Spot 側の Pod が止まる）。
 resource "google_container_node_pool" "apps_pool" {
   name     = "apps-pool"
   cluster  = google_container_cluster.primary.name
   location = var.zone
 
+  # 統合後は基盤 Pod も載るため最小 1 台で立てる。
+  initial_node_count = 1
+
   autoscaling {
-    total_min_node_count = 0
+    total_min_node_count = 1
     total_max_node_count = var.apps_pool_max_nodes
   }
 

@@ -15,3 +15,16 @@ value: 1000000
 globalDefault: false
 preemptionPolicy: PreemptLowerPriority
 description: "cloudflared と ingress-nginx。一般の Pod より先に守る。"
+---
+# 統合 Spot プール（apps-pool）上のプラットフォーム基盤 Pod 用の優先度。
+#
+# メモリ逼迫時や再配置時に、KubeVela / VelaUX / Kyverno / ESO / Config Sync 等の
+# 基盤 Pod を一般のアプリ Pod（0）より先に守る。値は platform-ingress（1000000）より下。
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: platform-core
+value: 500000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "統合 Spot プール上のプラットフォーム基盤 Pod。一般のアプリ Pod より先に守る。"

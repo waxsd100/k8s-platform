@@ -40,11 +40,15 @@ helmCharts:
               drop:
                 - ALL
           nodeSelector:
-            workload-type: platform
+            workload-type: app
           tolerations:
             - key: "cloud.google.com/gke-spot"
               operator: "Equal"
               value: "true"
+              effect: "NoSchedule"
+            - key: "sandbox.gke.io/runtime"
+              operator: "Equal"
+              value: "gvisor"
               effect: "NoSchedule"
           resources:
             requests:
@@ -58,6 +62,14 @@ helmCharts:
 # ignoreJobs / ignoreCronJobs を参照せず batch/cronjobs と batch/jobs の権限を
 # 無条件に出力するため、op: test ガード付き JSON パッチで namespaced Role から除去する。
 patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: platform-core
   - target:
       group: rbac.authorization.k8s.io
       version: v1

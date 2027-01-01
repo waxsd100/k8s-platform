@@ -1,5 +1,5 @@
 # =============================================================================
-# platform-pool に寄せ損ねた Config Sync の Pod を消して作り直させる
+# 統合 Spot プール（apps-pool）に寄せ損ねた Config Sync の Pod を消して作り直させる
 #
 # pin-config-sync-to-platform-pool（clusterpolicy-config-sync-placement.yaml）は Pod の作成時に
 # nodeSelector を注入する。Kyverno が止まっている間（クラスタ作成直後、ノードプールの作り直し、
@@ -7,8 +7,8 @@
 # （Pod の配置は後から変えられない）。system-pool は e2-medium で CPU の余裕が小さく、
 # Config Sync（合計 約 400m）が載るとノードが 1 台増えて減らなくなる。
 #
-# そこで、注入されていない Pod（nodeSelector に workload-type: platform が無い）を 10 分おきに消す。
-# Deployment がすぐ作り直し、そのとき Kyverno が動いていれば platform-pool に載る。
+# そこで、注入されていない Pod（nodeSelector に workload-type: app が無い）を 10 分おきに消す。
+# Deployment がすぐ作り直し、そのとき Kyverno が動いていれば apps-pool に載る。
 # Kyverno がまだ止まっていれば、また注入されずに作られ、次の 10 分後にやり直す。
 # 消すのは注入され損ねた Pod だけなので、正しく載った Pod を繰り返し消すことは無い。
 # 消している数十秒は同期が止まるだけで、クラスタの状態は変わらない。
@@ -21,7 +21,7 @@ kind: DeletingPolicy
 metadata:
   name: evict-misplaced-config-sync-pods
   annotations:
-    policies.kyverno.io/title: Recreate Config Sync pods that missed platform-pool placement
+    policies.kyverno.io/title: Recreate Config Sync pods that missed unified Spot pool placement
     policies.kyverno.io/category: Scheduling
     policies.kyverno.io/description: >-
       Config Sync の Namespace で、pin-config-sync-to-platform-pool の nodeSelector が
@@ -47,7 +47,7 @@ spec:
       expression: >-
         !has(object.spec.nodeSelector) ||
         !('workload-type' in object.spec.nodeSelector) ||
-        object.spec.nodeSelector['workload-type'] != 'platform'
+        object.spec.nodeSelector['workload-type'] != 'app'
 ---
 # cleanup-controller（DeletingPolicy を実行する）に Pod 削除権限を Config Sync 系の
 # 3 Namespace だけに限定して付与する（ClusterRole でクラスタ全体の Pod 削除権限を持たせない）

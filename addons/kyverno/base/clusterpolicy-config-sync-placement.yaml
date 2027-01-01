@@ -1,12 +1,12 @@
 # =============================================================================
-# Config Sync を platform-pool に載せる
+# Config Sync を統合 Spot プール（apps-pool）に載せる
 #
 # 背景:
 #   Config Sync の Pod (reconciler-manager / root-reconciler / otel-collector /
 #   resource-group-controller-manager) は nodeSelector も toleration も持たない。
 #   Spot プールには taint があるため、何もしないと taint の無い system-pool に載る。
 #   Config Sync は同期するオブジェクト数に比例して重く、止まっても同期が遅れるだけ
-#   なので、「止まっては困る」system-pool ではなく platform-pool に置く。
+#   なので、「止まっては困る」system-pool ではなく統合 Spot プール（apps-pool）に置く。
 #
 # 仕組み:
 #   Config Sync は自分の Deployment を常に元の形に戻すため、Deployment ではなく
@@ -30,11 +30,11 @@ metadata:
   name: pin-config-sync-to-platform-pool
   annotations:
     pod-policies.kyverno.io/autogen-controllers: none
-    policies.kyverno.io/title: Run Config Sync on the platform pool
+    policies.kyverno.io/title: Run Config Sync on the unified Spot pool
     policies.kyverno.io/category: Scheduling
     policies.kyverno.io/description: >-
-      Config Sync のシステム Pod に workload-type=platform の nodeSelector と
-      Spot ノード・標準 NoExecute（300 秒）の toleration を注入し、system-pool から platform-pool へ移す。
+      Config Sync のシステム Pod に workload-type=app の nodeSelector と
+      Spot・GKE Sandbox・標準 NoExecute（300 秒）の toleration を注入し、system-pool から統合 Spot プール（apps-pool）へ移す。
 spec:
   background: false
   webhookConfiguration:
@@ -64,7 +64,7 @@ spec:
         patchStrategicMerge:
           spec:
             nodeSelector:
-              workload-type: platform
+              workload-type: app
             tolerations:
               # Kubernetes 既定の DefaultTolerationSeconds（300 秒）を保持する
               - key: node.kubernetes.io/not-ready
@@ -78,4 +78,8 @@ spec:
               - key: cloud.google.com/gke-spot
                 operator: Equal
                 value: "true"
+                effect: NoSchedule
+              - key: sandbox.gke.io/runtime
+                operator: Equal
+                value: gvisor
                 effect: NoSchedule

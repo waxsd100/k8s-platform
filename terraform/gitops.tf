@@ -172,7 +172,6 @@ resource "google_gke_hub_membership" "membership" {
   # すべてのNode Poolの展開完了を待機し、クラスタのロックが解除されてから登録するよう順序制御。
   depends_on = [
     google_container_node_pool.system_pool,
-    google_container_node_pool.platform_pool,
     google_container_node_pool.apps_pool,
   ]
 }

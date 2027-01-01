@@ -22,13 +22,13 @@ ingress-nginx は置いていますが **`type: ClusterIP`** です。GCP のロ
 
 ノードは `system-pool` を除いてすべて Spot VM です。Spot は通常料金より大幅に安い代わりに、GCP 側の都合で予告付き（30 秒）で停止されます。
 
-- **`platform-pool`**: 最小 1 台。KubeVela（`vela-core` / `velaux-server`）や Kyverno の requests を絞り、常駐 Pod の要求合計（cpu 650m〜700m / memory 1.3Gi〜1.5Gi 程度）が `e2-custom-2-4096`（2 vCPU / 4 GiB）の 1 台に収まるようにしているため、通常時のプラットフォーム側コストは小型 Spot 1 台分です。
-  - 以前は `xs`/`sm`/`md`/`lg` の 4 ティアに分けていましたが、**かえって高くつくため 1 つに戻しました**。Cluster Autoscaler はプールを跨いで Pod を寄せ直せず（空けたいプールの Pod を、別プールを起こしてまで移動させない）、Spot の回収でプールが入れ替わるたびにノードが増える一方になって、全プールが上限に張り付いたまま戻らなくなります。最悪で 8 台まで膨らむ構成でした。
-- **`apps-pool`**: 最小 0 台。アプリが 1 つも無ければノード課金はゼロです。dev の VelaUX 管理アプリも、昇格後に Config Sync が管理する本番アプリも、Kyverno の注入により等しくこの Spot プールに載るため、**アプリの実行コストは常に Spot 価格**になります（dev と本番は Namespace・通信・gVisor で分け、ノードは共有する）。
-- **`system-pool`**: ここだけ通常 VM（最小 1 台）。kube-system のコンポーネントが Spot の停止で巻き込まれると、クラスタ全体が不安定になるためです。**外からの入口（cloudflared / ingress-nginx、各 1 本）もここに置きます**。Spot に置くと回収 1 回で外部アクセスが全部止まるためです。1 レプリカずつにして必須 Anti-Affinity と PDB を外しているため、Cloud DNS 化後の `e2-medium` 1 台に収まります。
+- **`apps-pool`（統合 Spot プール）**: 最小 1 台・最大 2 台（`e2-standard-2`、2 vCPU / 8 GiB・割当可能 約 1,930m CPU / 6.1 GiB RAM）。旧 `platform-pool` を統合し、KubeVela（`vela-core` / `velaux-server`）・Config Sync・Kyverno・ESO・Reloader・バックアップ基盤と、dev / 本番アプリ（`prod-*`）・`dev-access` を **Spot 1 台に同居**させます。
+  - 以前は `xs`/`sm`/`md`/`lg` の 4 ティア（さらに直近は 3 プール）に分けていましたが、Cluster Autoscaler はプールを跨いで Pod を寄せ直せず、常駐 DaemonSet の固定費もプールごとに重なっていました。2 プール構成にすることで、通常時のノード数を **3 台 → 2 台（通常 1 + Spot 1）** に抑えています。
+  - 役割の識別は Namespace ラベル `wax100.io/tier`（`platform` / `app`）で行い、メモリ逼迫時は基盤 Pod に付けた PriorityClass `platform-core`（500000）で一般アプリ Pod（0）より先に守ります。また、dev（無条件）と本番（`prod-*`、`wax100.io/sandbox: "false"` でオプトアウト可）の両方を gVisor（GKE Sandbox）で動かし、アプリ侵害時に同居する基盤 Pod・ホストカーネルへ届く経路を塞いでいます。
+- **`system-pool`**: ここだけ通常 VM（最小 1 台・最大 2 台）。kube-system のコンポーネントが Spot の停止で巻き込まれるとクラスタ全体が不安定になり、GKE Sandbox 利用時は Sandbox 無効のプールが最低 1 つ必須のため残します。**外からの入口（cloudflared / ingress-nginx、各 1 本）もここに置きます**。1 レプリカずつにして必須 Anti-Affinity と PDB を外しているため、Cloud DNS 化後の `e2-medium` 1 台に収まります。
 - **ノードのブートディスクはすべて `pd-standard`**: GKE の既定である `pd-balanced`（約 $0.12/GB/月）ではなく `pd-standard`（約 $0.05/GB/月）を全プールに明示し、ブートディスクの固定費を半額以下に抑えています。
 
-platform-pool に載る部品は、自分で `nodeSelector: workload-type=platform` と `cloud.google.com/gke-spot` の toleration を持っています（プールが 1 つなので、プールを選ぶ nodeAffinity は持ちません）。system-pool に載る cloudflared と ingress-nginx は toleration を持ちません。アプリの toleration と nodeSelector は Kyverno が Admission 時に注入します。
+統合 `apps-pool` に載る基盤部品は、自分で `nodeSelector: workload-type=app`・`cloud.google.com/gke-spot` と `sandbox.gke.io/runtime=gvisor` の toleration・`priorityClassName: platform-core` を持っています（gVisor なし）。system-pool に載る cloudflared と ingress-nginx は toleration を持ちません。アプリの toleration・nodeSelector・gVisor 設定は Kyverno が Admission 時に注入します。
 
 **Node Auto-Provisioning は無効**です。有効のままだと、既存プールに収まらない Pod のために GKE が Spot ではない通常 VM のノードプールを勝手に作り、想定外の課金につながります。
 

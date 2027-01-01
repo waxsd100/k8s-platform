@@ -181,7 +181,7 @@ spec:
             =(nodeName): ""
 
     # PriorityClass の指定を禁止する。優先度の高い Pod は、同じノードの Pod を追い出して載れてしまう。
-    # platform-ingress（1000000）を指定すれば、apps-pool の本番の Pod を押しのけられる。
+    # platform-ingress（1000000）や platform-core（500000）を指定すれば、apps-pool の基盤・本番の Pod を押しのけられる。
     # 優先度を付けてよいのは、下の exclude に並ぶプラットフォームの Namespace（infra など）の Pod だけ。
     # globalDefault の PriorityClass は無い（priorityclass.yaml は globalDefault: false）ため、
     # API サーバーが既定の優先度を Pod に入れることは無く、空の値だけを許す。
