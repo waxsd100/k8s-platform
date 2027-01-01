@@ -458,6 +458,7 @@ File.write(File.join(prod, "namespace.yaml"),
                       "metadata" => {
                         "name" => "prod-#{APP}",
                         "labels" => {
+                          "wax100.io/tier" => "app",
                           "wax100.io/environment" => "production",
                           "pod-security.kubernetes.io/enforce" => "baseline",
                           "pod-security.kubernetes.io/warn" => "restricted",

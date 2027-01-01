@@ -3,6 +3,7 @@ kind: Namespace
 metadata:
   name: prod-robopolice
   labels:
+    wax100.io/tier: app
     wax100.io/environment: production
     pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/warn: restricted
