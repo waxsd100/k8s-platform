@@ -36738,8 +36738,9 @@
           "dnsPolicy": "ClusterFirst",
           "hostNetwork": false,
           "nodeSelector": {
-            "workload-type": "platform"
+            "workload-type": "app"
           },
+          "priorityClassName": "platform-core",
           "serviceAccountName": "external-secrets",
           "tolerations": [
             {
@@ -36747,6 +36748,12 @@
               "key": "cloud.google.com/gke-spot",
               "operator": "Equal",
               "value": "true"
+            },
+            {
+              "effect": "NoSchedule",
+              "key": "sandbox.gke.io/runtime",
+              "operator": "Equal",
+              "value": "gvisor"
             }
           ]
         }
@@ -36859,8 +36866,9 @@
           ],
           "hostNetwork": false,
           "nodeSelector": {
-            "workload-type": "platform"
+            "workload-type": "app"
           },
+          "priorityClassName": "platform-core",
           "serviceAccountName": "external-secrets-cert-controller",
           "tolerations": [
             {
@@ -36868,6 +36876,12 @@
               "key": "cloud.google.com/gke-spot",
               "operator": "Equal",
               "value": "true"
+            },
+            {
+              "effect": "NoSchedule",
+              "key": "sandbox.gke.io/runtime",
+              "operator": "Equal",
+              "value": "gvisor"
             }
           ]
         }
@@ -36990,8 +37004,9 @@
           ],
           "hostNetwork": false,
           "nodeSelector": {
-            "workload-type": "platform"
+            "workload-type": "app"
           },
+          "priorityClassName": "platform-core",
           "serviceAccountName": "external-secrets-webhook",
           "tolerations": [
             {
@@ -36999,6 +37014,12 @@
               "key": "cloud.google.com/gke-spot",
               "operator": "Equal",
               "value": "true"
+            },
+            {
+              "effect": "NoSchedule",
+              "key": "sandbox.gke.io/runtime",
+              "operator": "Equal",
+              "value": "gvisor"
             }
           ],
           "volumes": [

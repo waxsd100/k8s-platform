@@ -1329,8 +1329,9 @@
             }
           ],
           "nodeSelector": {
-            "workload-type": "platform"
+            "workload-type": "app"
           },
+          "priorityClassName": "platform-core",
           "securityContext": {
             "fsGroup": 65532,
             "runAsGroup": 65532,
@@ -1347,6 +1348,12 @@
               "key": "cloud.google.com/gke-spot",
               "operator": "Equal",
               "value": "true"
+            },
+            {
+              "effect": "NoSchedule",
+              "key": "sandbox.gke.io/runtime",
+              "operator": "Equal",
+              "value": "gvisor"
             }
           ],
           "volumes": [
