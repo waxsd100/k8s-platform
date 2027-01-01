@@ -11,6 +11,8 @@ kind: Namespace
 metadata:
   name: infra
   labels:
+    wax100.io/tier: platform
+    wax100.io/environment: platform
     # ingress-nginx (NET_BIND_SERVICE) を許容するため enforce は baseline とし、
     # restricted 違反は warn / audit で可視化する。
     pod-security.kubernetes.io/enforce: baseline

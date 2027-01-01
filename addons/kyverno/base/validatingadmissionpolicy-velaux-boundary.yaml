@@ -29,7 +29,7 @@
 #     4. Dev Namespace の作成・更新ルール（usage.oam.dev/runtime=target または
 #        usage.oam.dev/control-plane=env 必須、既存 Dev の runtime=target 剥奪禁止、
 #        未管理 Namespace の乗っ取り更新禁止、wax100.io/promote・wax100.io/sandbox・
-#        wax100.io/environment・app.kubernetes.io/managed-by・kubernetes.io/metadata.name 偽装禁止）
+#        wax100.io/environment・wax100.io/tier・app.kubernetes.io/managed-by・kubernetes.io/metadata.name 偽装禁止）
 #     5. RoleBinding 書込の 4 不変条件（rbac.yaml:160-170 の必須 M2 契約）と
 #        任意 Role / ClusterRole / ClusterRoleBinding の全面禁止
 # =============================================================================
@@ -516,7 +516,7 @@ spec:
     # 4. Dev Namespace の作成・ラベル更新ルール:
     #    - usage.oam.dev/runtime=target または usage.oam.dev/control-plane=env を必須とする
     #    - UPDATE 時は既存の未管理 Namespace の乗っ取りを禁止し、一度付いた usage.oam.dev/runtime=target の剥奪も禁止
-    #    - wax100.io/promote・wax100.io/sandbox・wax100.io/environment・app.kubernetes.io/managed-by・
+    #    - wax100.io/promote・wax100.io/sandbox・wax100.io/environment・wax100.io/tier・app.kubernetes.io/managed-by・
     #      kubernetes.io/metadata.name・pod-security.kubernetes.io/enforce の偽装・改ざんを禁止
     - expression: >-
         !(
@@ -549,6 +549,11 @@ spec:
               type(object.metadata.labels['wax100.io/environment']) != string
             ) ||
             (
+              'wax100.io/tier' in object.metadata.labels &&
+              object.metadata.labels['wax100.io/tier'] != null &&
+              type(object.metadata.labels['wax100.io/tier']) != string
+            ) ||
+            (
               ('wax100.io/promote' in object.metadata.labels
                 ? (type(object.metadata.labels['wax100.io/promote']) == string ? '1:' + object.metadata.labels['wax100.io/promote'] : '2:')
                 : '0:')
@@ -573,6 +578,15 @@ spec:
               !=
               (oldObject != null && type(oldObject) == type({}) && has(oldObject.metadata) && type(oldObject.metadata) == type({}) && has(oldObject.metadata.labels) && type(oldObject.metadata.labels) == type({}) && 'wax100.io/environment' in oldObject.metadata.labels
                 ? (type(oldObject.metadata.labels['wax100.io/environment']) == string ? '1:' + oldObject.metadata.labels['wax100.io/environment'] : '2:')
+                : '0:')
+            ) ||
+            (
+              ('wax100.io/tier' in object.metadata.labels
+                ? (type(object.metadata.labels['wax100.io/tier']) == string ? '1:' + object.metadata.labels['wax100.io/tier'] : '2:')
+                : '0:')
+              !=
+              (oldObject != null && type(oldObject) == type({}) && has(oldObject.metadata) && type(oldObject.metadata) == type({}) && has(oldObject.metadata.labels) && type(oldObject.metadata.labels) == type({}) && 'wax100.io/tier' in oldObject.metadata.labels
+                ? (type(oldObject.metadata.labels['wax100.io/tier']) == string ? '1:' + oldObject.metadata.labels['wax100.io/tier'] : '2:')
                 : '0:')
             ) ||
             (
