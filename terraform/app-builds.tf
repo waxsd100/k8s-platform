@@ -235,12 +235,12 @@ resource "google_project_iam_member" "app_builder_base_roles" {
 
 moved {
   from = google_project_iam_member.app_builder_log_writer
-  to   = google_project_iam_member.app_builder_base_roles["robopolice:roles/logging.logWriter"]
+  to   = google_project_iam_member.app_builder_base_roles["roles/logging.logWriter"]
 }
 
 moved {
   from = google_project_iam_member.app_builder_repo_token_reader
-  to   = google_project_iam_member.app_builder_base_roles["robopolice:roles/cloudbuild.readTokenAccessor"]
+  to   = google_project_iam_member.app_builder_base_roles["roles/cloudbuild.readTokenAccessor"]
 }
 
 moved {
@@ -326,12 +326,12 @@ moved {
 
 moved {
   from = google_secret_manager_secret_iam_member.app_builder_cf_client_id[0]
-  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["robopolice:client_id"]
+  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["client_id"]
 }
 
 moved {
   from = google_secret_manager_secret_iam_member.app_builder_cf_client_secret[0]
-  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["robopolice:client_secret"]
+  to   = google_secret_manager_secret_iam_member.app_builder_cf_secret["client_secret"]
 }
 
 moved {
