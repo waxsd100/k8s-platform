@@ -15,6 +15,17 @@
   },
   {
     "apiVersion": "scheduling.k8s.io/v1",
+    "description": "統合 Spot プール上のプラットフォーム基盤 Pod。一般のアプリ Pod より先に守る。",
+    "globalDefault": false,
+    "kind": "PriorityClass",
+    "metadata": {
+      "name": "platform-core"
+    },
+    "preemptionPolicy": "PreemptLowerPriority",
+    "value": 500000
+  },
+  {
+    "apiVersion": "scheduling.k8s.io/v1",
     "description": "cloudflared と ingress-nginx。一般の Pod より先に守る。",
     "globalDefault": false,
     "kind": "PriorityClass",

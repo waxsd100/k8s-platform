@@ -67,7 +67,7 @@ helmCharts:
           # post-upgrade のフック（migrate-resources 一式）を描画しない
           enabled: false
       admissionController:
-        # platform-pool を小型 VM 1 台に収めるため 1 本で動かす。
+        # 統合 Spot プール（apps-pool）を小型構成で維持するため 1 本で動かす。
         # Fail のポリシーには matchConditions を付けてあるため、再起動中の数秒間も
         # kube-system / infra / Config Sync の Pod 作成は止まらない。
         replicas: 1
@@ -81,11 +81,15 @@ helmCharts:
             limits:
               memory: 384Mi
         nodeSelector:
-          workload-type: platform
+          workload-type: app
         tolerations:
           - key: "cloud.google.com/gke-spot"
             operator: "Equal"
             value: "true"
+            effect: "NoSchedule"
+          - key: "sandbox.gke.io/runtime"
+            operator: "Equal"
+            value: "gvisor"
             effect: "NoSchedule"
       backgroundController:
         rbac:
@@ -101,11 +105,15 @@ helmCharts:
           limits:
             memory: 256Mi
         nodeSelector:
-          workload-type: platform
+          workload-type: app
         tolerations:
           - key: "cloud.google.com/gke-spot"
             operator: "Equal"
             value: "true"
+            effect: "NoSchedule"
+          - key: "sandbox.gke.io/runtime"
+            operator: "Equal"
+            value: "gvisor"
             effect: "NoSchedule"
       cleanupController:
         resources:
@@ -115,11 +123,15 @@ helmCharts:
           limits:
             memory: 128Mi
         nodeSelector:
-          workload-type: platform
+          workload-type: app
         tolerations:
           - key: "cloud.google.com/gke-spot"
             operator: "Equal"
             value: "true"
+            effect: "NoSchedule"
+          - key: "sandbox.gke.io/runtime"
+            operator: "Equal"
+            value: "gvisor"
             effect: "NoSchedule"
       reportsController:
         resources:
@@ -129,12 +141,26 @@ helmCharts:
           limits:
             memory: 256Mi
         nodeSelector:
-          workload-type: platform
+          workload-type: app
         tolerations:
           - key: "cloud.google.com/gke-spot"
             operator: "Equal"
             value: "true"
             effect: "NoSchedule"
+          - key: "sandbox.gke.io/runtime"
+            operator: "Equal"
+            value: "gvisor"
+            effect: "NoSchedule"
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: platform-core
 
 # イメージは digest で固定する。タグは上流で付け替えられるが、digest は変わらない。
 # 名前は描画されるイメージ名（ghcr-cache 経由）のまま書く。

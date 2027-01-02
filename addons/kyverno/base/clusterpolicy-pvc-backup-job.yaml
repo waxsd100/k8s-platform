@@ -88,7 +88,7 @@ spec:
       validate:
         failureAction: Enforce
         message: >-
-          pvc-backup が作れる Job は、platform-pool 上で pvc-backup-mover として定型の restic backup を動かし、
+          pvc-backup が作れる Job は、apps-pool 上で pvc-backup-mover として定型の restic backup を動かし、
           読み取り専用の一時ディスク（pvcb-*）と restic-config / restic-client の決まった鍵だけを使うものに限られます。
         deny:
           conditions:
@@ -138,7 +138,7 @@ spec:
               - key: "{{ podSpec.priorityClassName != `null` && podSpec.priorityClassName != '' }}"
                 operator: Equals
                 value: true
-              - key: '{{ podSpec.nodeSelector != `{"workload-type": "platform"}` }}'
+              - key: '{{ podSpec.nodeSelector != `{"workload-type": "app"}` }}'
                 operator: Equals
                 value: true
               - key: "{{ podSpec.serviceAccountName != 'pvc-backup-mover' }}"

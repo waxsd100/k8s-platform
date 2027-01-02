@@ -54,11 +54,15 @@ spec:
           restartPolicy: Never
           serviceAccountName: vela-promote
           nodeSelector:
-            workload-type: platform
+            workload-type: app
           tolerations:
             - key: "cloud.google.com/gke-spot"
               operator: "Equal"
               value: "true"
+              effect: "NoSchedule"
+            - key: "sandbox.gke.io/runtime"
+              operator: "Equal"
+              value: "gvisor"
               effect: "NoSchedule"
           # 公式 ruby イメージは USER 未指定（既定は root）のため、非 root 化と
           # readOnlyRootFilesystem を両立させるには数値 UID/GID（backup CronJob 群と揃えた 65532）と

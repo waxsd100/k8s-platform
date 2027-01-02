@@ -1122,7 +1122,7 @@ end
 # -----------------------------------------------------------------------------
 KYVERNO_MATCH_CONDITION_POLICIES = {
   "addons/kyverno/base/clusterpolicy-app-scheduling.yaml" => {},
-  "addons/kyverno/base/clusterpolicy-dev-gvisor.yaml" => {},
+  "addons/kyverno/base/clusterpolicy-dev-gvisor.yaml" => { "run-dev-in-gvisor" => ["prod-*"] },
   "addons/kyverno/base/clusterpolicy-app-hardening.yaml" => {},
   "addons/kyverno/base/clusterpolicy-ingress-hosts.yaml" => { "dev-hosts" => ["prod-*"] }
 }.freeze
@@ -1673,8 +1673,8 @@ else
                         .filter_map { |r| r.dig("mutate", "patchStrategicMerge", "spec", "nodeSelector") }
                         .first
       dp_cond_expr = Array(cs_dp.dig("spec", "conditions")).filter_map { |c| c["expression"] if c.is_a?(Hash) }.join("\n")
-      unless injected_ns_sel.is_a?(Hash) && injected_ns_sel["workload-type"] == "platform" &&
-             dp_cond_expr.include?("'workload-type'") && dp_cond_expr.include?("'platform'")
+      unless injected_ns_sel.is_a?(Hash) && injected_ns_sel["workload-type"] == "app" &&
+             dp_cond_expr.include?("'workload-type'") && dp_cond_expr.include?("'app'")
         puts "NG: #{CS_PLACEMENT_CP} の注入 nodeSelector (#{injected_ns_sel.inspect}) と " \
              "#{CS_PLACEMENT_DP} の退去条件が一致していません"
         cs_err = true

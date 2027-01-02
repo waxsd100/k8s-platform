@@ -40,7 +40,7 @@ spec:
         app: rest-server
       annotations:
         # GCS FUSE のサイドカーを注入させる。既定の要求（250m / 256Mi）は
-        # platform-pool には大きいので下げる
+        # 統合 Spot プール（apps-pool）には大きいので下げる
         gke-gcsfuse/volumes: "true"
         gke-gcsfuse/cpu-request: "50m"
         gke-gcsfuse/memory-request: "128Mi"
@@ -48,12 +48,17 @@ spec:
     spec:
       serviceAccountName: restic-rest-server
       automountServiceAccountToken: false
+      priorityClassName: platform-core
       nodeSelector:
-        workload-type: platform
+        workload-type: app
       tolerations:
         - key: "cloud.google.com/gke-spot"
           operator: "Equal"
           value: "true"
+          effect: "NoSchedule"
+        - key: "sandbox.gke.io/runtime"
+          operator: "Equal"
+          value: "gvisor"
           effect: "NoSchedule"
       securityContext:
         runAsNonRoot: true

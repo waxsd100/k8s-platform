@@ -23,6 +23,14 @@ patches:
         name: not-used
         annotations:
           config.kubernetes.io/depends-on: apps/namespaces/kyverno/Deployment/kyverno-admission-controller
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: platform-core
 
 helmCharts:
   - name: external-secrets
@@ -32,7 +40,7 @@ helmCharts:
     namespace: external-secrets
     valuesInline:
       # requests が無い (BestEffort) と、スケジューラもオートスケーラも 0 として数える。
-      # 単一 4 GiB Spot ノードでの OOM 巻き添えを防ぐため、limits.memory も明示する。
+      # 統合 Spot プールでの OOM 巻き添えを防ぐため、limits.memory も明示する。
       resources:
         requests:
           cpu: 10m
@@ -40,11 +48,15 @@ helmCharts:
         limits:
           memory: 256Mi
       nodeSelector:
-        workload-type: platform
+        workload-type: app
       tolerations:
         - key: "cloud.google.com/gke-spot"
           operator: "Equal"
           value: "true"
+          effect: "NoSchedule"
+        - key: "sandbox.gke.io/runtime"
+          operator: "Equal"
+          value: "gvisor"
           effect: "NoSchedule"
       webhook:
         resources:
@@ -54,11 +66,15 @@ helmCharts:
           limits:
             memory: 128Mi
         nodeSelector:
-          workload-type: platform
+          workload-type: app
         tolerations:
           - key: "cloud.google.com/gke-spot"
             operator: "Equal"
             value: "true"
+            effect: "NoSchedule"
+          - key: "sandbox.gke.io/runtime"
+            operator: "Equal"
+            value: "gvisor"
             effect: "NoSchedule"
       certController:
         resources:
@@ -68,11 +84,15 @@ helmCharts:
           limits:
             memory: 128Mi
         nodeSelector:
-          workload-type: platform
+          workload-type: app
         tolerations:
           - key: "cloud.google.com/gke-spot"
             operator: "Equal"
             value: "true"
+            effect: "NoSchedule"
+          - key: "sandbox.gke.io/runtime"
+            operator: "Equal"
+            value: "gvisor"
             effect: "NoSchedule"
       # プラットフォームでは ClusterSecretStore（gcp-secret-store）と ExternalSecret だけを使う。
       # Namespace 単位の SecretStore を有効のまま残すと、任意の Namespace に auth 無指定の

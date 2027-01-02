@@ -31,11 +31,15 @@ helmCharts:
           drop:
             - ALL
       nodeSelector:
-        workload-type: platform
+        workload-type: app
       tolerations:
         - key: "cloud.google.com/gke-spot"
           operator: "Equal"
           value: "true"
+          effect: "NoSchedule"
+        - key: "sandbox.gke.io/runtime"
+          operator: "Equal"
+          value: "gvisor"
           effect: "NoSchedule"
       resources:
         requests:
@@ -44,6 +48,16 @@ helmCharts:
         limits:
           cpu: "200m"
           memory: "256Mi"
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: platform-core
 
 # イメージは digest で固定する。タグは上流で付け替えられるが、digest は変わらない。
 # helmCharts の version を上げるときは、この images も同じ変更で更新する。

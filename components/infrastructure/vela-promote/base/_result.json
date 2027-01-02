@@ -271,7 +271,7 @@
                 }
               ],
               "nodeSelector": {
-                "workload-type": "platform"
+                "workload-type": "app"
               },
               "restartPolicy": "Never",
               "securityContext": {
@@ -289,6 +289,12 @@
                   "key": "cloud.google.com/gke-spot",
                   "operator": "Equal",
                   "value": "true"
+                },
+                {
+                  "effect": "NoSchedule",
+                  "key": "sandbox.gke.io/runtime",
+                  "operator": "Equal",
+                  "value": "gvisor"
                 }
               ],
               "volumes": [

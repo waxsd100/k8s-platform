@@ -78403,8 +78403,9 @@
             }
           ],
           "nodeSelector": {
-            "workload-type": "platform"
+            "workload-type": "app"
           },
+          "priorityClassName": "platform-core",
           "serviceAccountName": "kyverno-admission-controller",
           "tolerations": [
             {
@@ -78412,6 +78413,12 @@
               "key": "cloud.google.com/gke-spot",
               "operator": "Equal",
               "value": "true"
+            },
+            {
+              "effect": "NoSchedule",
+              "key": "sandbox.gke.io/runtime",
+              "operator": "Equal",
+              "value": "gvisor"
             }
           ],
           "volumes": [
@@ -78613,8 +78620,9 @@
           ],
           "dnsPolicy": "ClusterFirst",
           "nodeSelector": {
-            "workload-type": "platform"
+            "workload-type": "app"
           },
+          "priorityClassName": "platform-core",
           "serviceAccountName": "kyverno-background-controller",
           "tolerations": [
             {
@@ -78622,6 +78630,12 @@
               "key": "cloud.google.com/gke-spot",
               "operator": "Equal",
               "value": "true"
+            },
+            {
+              "effect": "NoSchedule",
+              "key": "sandbox.gke.io/runtime",
+              "operator": "Equal",
+              "value": "gvisor"
             }
           ],
           "volumes": [
@@ -78864,8 +78878,9 @@
           ],
           "dnsPolicy": "ClusterFirst",
           "nodeSelector": {
-            "workload-type": "platform"
+            "workload-type": "app"
           },
+          "priorityClassName": "platform-core",
           "serviceAccountName": "kyverno-cleanup-controller",
           "tolerations": [
             {
@@ -78873,6 +78888,12 @@
               "key": "cloud.google.com/gke-spot",
               "operator": "Equal",
               "value": "true"
+            },
+            {
+              "effect": "NoSchedule",
+              "key": "sandbox.gke.io/runtime",
+              "operator": "Equal",
+              "value": "gvisor"
             }
           ],
           "volumes": [
@@ -79089,8 +79110,9 @@
           ],
           "dnsPolicy": "ClusterFirst",
           "nodeSelector": {
-            "workload-type": "platform"
+            "workload-type": "app"
           },
+          "priorityClassName": "platform-core",
           "serviceAccountName": "kyverno-reports-controller",
           "tolerations": [
             {
@@ -79098,6 +79120,12 @@
               "key": "cloud.google.com/gke-spot",
               "operator": "Equal",
               "value": "true"
+            },
+            {
+              "effect": "NoSchedule",
+              "key": "sandbox.gke.io/runtime",
+              "operator": "Equal",
+              "value": "gvisor"
             }
           ],
           "volumes": [
@@ -82042,8 +82070,8 @@
       "annotations": {
         "pod-policies.kyverno.io/autogen-controllers": "none",
         "policies.kyverno.io/category": "Scheduling",
-        "policies.kyverno.io/description": "Config Sync のシステム Pod に workload-type=platform の nodeSelector と Spot ノード・標準 NoExecute（300 秒）の toleration を注入し、system-pool から platform-pool へ移す。",
-        "policies.kyverno.io/title": "Run Config Sync on the platform pool"
+        "policies.kyverno.io/description": "Config Sync のシステム Pod に workload-type=app の nodeSelector と Spot・GKE Sandbox・標準 NoExecute（300 秒）の toleration を注入し、system-pool から統合 Spot プール（apps-pool）へ移す。",
+        "policies.kyverno.io/title": "Run Config Sync on the unified Spot pool"
       },
       "name": "pin-config-sync-to-platform-pool"
     },
@@ -82074,7 +82102,7 @@
             "patchStrategicMerge": {
               "spec": {
                 "nodeSelector": {
-                  "workload-type": "platform"
+                  "workload-type": "app"
                 },
                 "tolerations": [
                   {
@@ -82094,6 +82122,12 @@
                     "key": "cloud.google.com/gke-spot",
                     "operator": "Equal",
                     "value": "true"
+                  },
+                  {
+                    "effect": "NoSchedule",
+                    "key": "sandbox.gke.io/runtime",
+                    "operator": "Equal",
+                    "value": "gvisor"
                   }
                 ]
               }
@@ -82689,7 +82723,7 @@
                     "value": true
                   },
                   {
-                    "key": "{{ podSpec.nodeSelector != `{\"workload-type\": \"platform\"}` }}",
+                    "key": "{{ podSpec.nodeSelector != `{\"workload-type\": \"app\"}` }}",
                     "operator": "Equals",
                     "value": true
                   },
@@ -82962,7 +82996,7 @@
               }
             },
             "failureAction": "Enforce",
-            "message": "pvc-backup が作れる Job は、platform-pool 上で pvc-backup-mover として定型の restic backup を動かし、 読み取り専用の一時ディスク（pvcb-*）と restic-config / restic-client の決まった鍵だけを使うものに限られます。"
+            "message": "pvc-backup が作れる Job は、apps-pool 上で pvc-backup-mover として定型の restic backup を動かし、 読み取り専用の一時ディスク（pvcb-*）と restic-config / restic-client の決まった鍵だけを使うものに限られます。"
           }
         },
         {
@@ -83901,8 +83935,8 @@
       "annotations": {
         "pod-policies.kyverno.io/autogen-controllers": "none",
         "policies.kyverno.io/category": "Security",
-        "policies.kyverno.io/description": "dev（usage.oam.dev/runtime=target）の Pod の作成時のみ runtimeClassName: gvisor と nodeSelector[\"sandbox.gke.io/runtime\"]: gvisor を注入し、Deployment / StatefulSet 等の コントローラ本体へは書き込まない。",
-        "policies.kyverno.io/title": "Run dev application pods in gVisor"
+        "policies.kyverno.io/description": "dev（usage.oam.dev/runtime=target、無条件）および本番（prod-*、 wax100.io/sandbox: \"false\" でオプトアウト可）の Pod 作成時のみ runtimeClassName: gvisor と nodeSelector[\"sandbox.gke.io/runtime\"]: gvisor を注入し、Deployment / StatefulSet 等の コントローラ本体へは書き込まない。",
+        "policies.kyverno.io/title": "Run dev and production application pods in gVisor"
       },
       "name": "run-dev-in-gvisor"
     },
@@ -83974,14 +84008,91 @@
             }
           },
           "name": "run-dev-in-gvisor"
+        },
+        {
+          "exclude": {
+            "any": [
+              {
+                "resources": {
+                  "namespaces": [
+                    "kube-system",
+                    "kube-node-lease",
+                    "kube-public",
+                    "gke-*",
+                    "gmp-system",
+                    "gmp-public",
+                    "config-management-system",
+                    "config-management-monitoring",
+                    "resource-group-system",
+                    "infra",
+                    "external-secrets",
+                    "kyverno",
+                    "reloader",
+                    "headlamp",
+                    "vela-system",
+                    "velaux-store",
+                    "dev-access"
+                  ]
+                }
+              },
+              {
+                "resources": {
+                  "selector": {
+                    "matchLabels": {
+                      "wax100.io/sandbox": "false"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "match": {
+            "any": [
+              {
+                "resources": {
+                  "kinds": [
+                    "Pod"
+                  ],
+                  "namespaceSelector": {
+                    "matchExpressions": [
+                      {
+                        "key": "wax100.io/sandbox",
+                        "operator": "NotIn",
+                        "values": [
+                          "false"
+                        ]
+                      }
+                    ]
+                  },
+                  "namespaces": [
+                    "prod-*"
+                  ],
+                  "operations": [
+                    "CREATE"
+                  ]
+                }
+              }
+            ]
+          },
+          "mutate": {
+            "patchStrategicMerge": {
+              "spec": {
+                "nodeSelector": {
+                  "sandbox.gke.io/runtime": "gvisor"
+                },
+                "runtimeClassName": "gvisor"
+              }
+            }
+          },
+          "name": "run-prod-in-gvisor"
         }
       ],
       "webhookConfiguration": {
         "failurePolicy": "Fail",
         "matchConditions": [
           {
-            "expression": "!(request.namespace in [\n\n  'kube-system', 'kube-node-lease', 'kube-public',\n  'gmp-system', 'gmp-public',\n  'config-management-system', 'config-management-monitoring', 'resource-group-system',\n  'infra', 'external-secrets', 'kyverno', 'reloader', 'headlamp',\n  'vela-system', 'velaux-store', 'dev-access'\n] || request.namespace.startsWith('gke-') || request.namespace.startsWith('prod-'))",
-            "name": "only-dev-namespaces"
+            "expression": "!(request.namespace in [\n\n  'kube-system', 'kube-node-lease', 'kube-public',\n  'gmp-system', 'gmp-public',\n  'config-management-system', 'config-management-monitoring', 'resource-group-system',\n  'infra', 'external-secrets', 'kyverno', 'reloader', 'headlamp',\n  'vela-system', 'velaux-store', 'dev-access'\n] || request.namespace.startsWith('gke-'))",
+            "name": "only-app-namespaces"
           }
         ]
       }
@@ -84883,14 +84994,14 @@
       "annotations": {
         "policies.kyverno.io/category": "Scheduling",
         "policies.kyverno.io/description": "Config Sync の Namespace で、pin-config-sync-to-platform-pool の nodeSelector が 付いていない Pod を定期的に消し、Kyverno が動いている状態で作り直させる。",
-        "policies.kyverno.io/title": "Recreate Config Sync pods that missed platform-pool placement"
+        "policies.kyverno.io/title": "Recreate Config Sync pods that missed unified Spot pool placement"
       },
       "name": "evict-misplaced-config-sync-pods"
     },
     "spec": {
       "conditions": [
         {
-          "expression": "!has(object.spec.nodeSelector) || !('workload-type' in object.spec.nodeSelector) || object.spec.nodeSelector['workload-type'] != 'platform'",
+          "expression": "!has(object.spec.nodeSelector) || !('workload-type' in object.spec.nodeSelector) || object.spec.nodeSelector['workload-type'] != 'app'",
           "name": "missing-platform-node-selector"
         }
       ],

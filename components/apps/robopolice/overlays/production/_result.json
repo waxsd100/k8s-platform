@@ -236,7 +236,7 @@
               "resources": {
                 "limits": {
                   "cpu": "250m",
-                  "memory": "128Mi"
+                  "memory": "192Mi"
                 },
                 "requests": {
                   "cpu": "50m",
@@ -615,6 +615,10 @@
             ],
             "image": "asia-northeast1-docker.pkg.dev/wax100/apps/robopolice:sha-ddc1ee164041b28c284320d7a1c2ec4a962ab421",
             "imagePullPolicy": "Always",
+            "limit": {
+              "cpu": "250m",
+              "memory": "640Mi"
+            },
             "memory": "512Mi",
             "readinessProbe": {
               "httpGet": {

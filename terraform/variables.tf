@@ -135,40 +135,23 @@ variable "master_authorized_cidrs" {
 
 # system-pool は通常 VM を常時 1 台動かす（cloudflared / ingress-nginx も 1 本ずつ同居）。
 # e2-small は不可: 構築直後、GKE の部品だけで 3 台（上限）に増え、メモリ使用率は 68〜101%。
-# Config Sync の部品が載れず Pending になり、それを platform-pool へ移す Kyverno も入らなかった。
+# Config Sync の部品が載れず Pending になり、それを apps-pool へ移す Kyverno も入らなかった。
 variable "system_pool_machine_type" {
   type        = string
   description = "Machine type for the on-demand system pool (kube-system, cloudflared, ingress-nginx)."
   default     = "e2-medium"
 }
 
-variable "platform_pool_machine_type" {
-  type        = string
-  description = "Machine type for the pool that runs platform components (KubeVela, VelaUX, Kyverno, ESO, Reloader, promotion/backup jobs). cloudflared and ingress-nginx run on the system pool."
-  default     = "e2-custom-2-4096"
-}
-
-variable "platform_pool_max_nodes" {
-  type        = number
-  description = "Maximum node count for the platform pool. Kept small on purpose: a single pool lets the autoscaler consolidate, which it cannot do across several pools."
-  default     = 3
-
-  validation {
-    condition     = var.platform_pool_max_nodes >= 1 && floor(var.platform_pool_max_nodes) == var.platform_pool_max_nodes
-    error_message = "platform_pool_max_nodes は 1 以上の整数で指定してください。"
-  }
-}
-
 variable "apps_pool_machine_type" {
   type        = string
-  description = "Machine type for the node pool that runs KubeVela-deployed applications"
-  default     = "e2-medium"
+  description = "Machine type for the unified Spot node pool (GKE Sandbox enabled) that runs platform components (KubeVela, VelaUX, Kyverno, ESO, Reloader, backup/promotion) and KubeVela-deployed applications."
+  default     = "e2-standard-2"
 }
 
 variable "apps_pool_max_nodes" {
   type        = number
-  description = "Maximum node count for the apps pool (scales down to 0 when idle)"
-  default     = 3
+  description = "Maximum node count for the unified Spot apps pool (min 1 node, hosts platform components and apps)."
+  default     = 2
 
   validation {
     condition     = var.apps_pool_max_nodes >= 1 && floor(var.apps_pool_max_nodes) == var.apps_pool_max_nodes

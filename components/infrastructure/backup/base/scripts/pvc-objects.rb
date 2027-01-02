@@ -104,9 +104,13 @@ def mover(name, ns, pvc)
           "restartPolicy" => "Never",
           "serviceAccountName" => "pvc-backup-mover",
           "automountServiceAccountToken" => false,
-          "nodeSelector" => { "workload-type" => "platform" },
-          "tolerations" => [{ "key" => "cloud.google.com/gke-spot", "operator" => "Equal", "value" => "true",
-                              "effect" => "NoSchedule" }],
+          "nodeSelector" => { "workload-type" => "app" },
+          "tolerations" => [
+            { "key" => "cloud.google.com/gke-spot", "operator" => "Equal", "value" => "true",
+              "effect" => "NoSchedule" },
+            { "key" => "sandbox.gke.io/runtime", "operator" => "Equal", "value" => "gvisor",
+              "effect" => "NoSchedule" }
+          ],
           "containers" => [container],
           "volumes" => [
             { "name" => "data", "persistentVolumeClaim" => { "claimName" => name, "readOnly" => true } },

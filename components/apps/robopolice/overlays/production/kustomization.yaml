@@ -42,6 +42,11 @@ patches:
         path: /spec/components/0/name
         value: robopolice-app
       - op: add
+        path: /spec/components/0/properties/limit
+        value:
+          cpu: 250m
+          memory: 640Mi
+      - op: add
         path: /spec/components/0/properties/readinessProbe
         value:
           httpGet:
