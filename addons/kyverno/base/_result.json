@@ -84104,7 +84104,7 @@
     "metadata": {
       "annotations": {
         "policies.kyverno.io/category": "Multi-Tenancy",
-        "policies.kyverno.io/description": "vela-core (kubevela-vela-core) の ServiceAccount によるシステム・プラットフォーム Namespace （velaux-store 含む）、特権リソース（RBAC・NetworkPolicy・DaemonSet・Kyverno・ExternalSecret・ CRD・Node・PV・StorageClass・Namespace）、自前以外の WebhookConfiguration、および vela-system 内ワークロードへの変更を拒否する。",
+        "policies.kyverno.io/description": "vela-core (kubevela-vela-core) の ServiceAccount によるシステム・プラットフォーム Namespace （velaux-store 含む）、特権リソース（RBAC・NetworkPolicy・DaemonSet・Kyverno・ExternalSecret・ CRD・PV・StorageClass・Namespace。Node は GKE の unsafe webhook 回避のため RBAC と VAP で制限）、 自前以外の WebhookConfiguration、および vela-system 内ワークロードへの変更を拒否する。",
         "policies.kyverno.io/title": "Restrict vela-core controller to application namespaces"
       },
       "name": "vela-core-namespace-boundary"
@@ -84198,7 +84198,6 @@
                     "PersistentVolume",
                     "StorageClass",
                     "CustomResourceDefinition",
-                    "Node",
                     "ValidatingAdmissionPolicy",
                     "ValidatingAdmissionPolicyBinding",
                     "kyverno.io/v1/ClusterPolicy",
@@ -84244,7 +84243,7 @@
           "validate": {
             "deny": {},
             "failureAction": "Enforce",
-            "message": "vela-core の ServiceAccount から RBAC・NetworkPolicy・DaemonSet・VAP・Kyverno・ExternalSecret・ CRD・Node・PV・StorageClass・Namespace を操作することはできません。"
+            "message": "vela-core の ServiceAccount から RBAC・NetworkPolicy・DaemonSet・VAP・Kyverno・ExternalSecret・ CRD・PV・StorageClass・Namespace を操作することはできません。"
           }
         },
         {
