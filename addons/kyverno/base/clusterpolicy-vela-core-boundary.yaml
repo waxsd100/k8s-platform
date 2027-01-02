@@ -12,8 +12,8 @@ metadata:
     policies.kyverno.io/description: >-
       vela-core (kubevela-vela-core) の ServiceAccount によるシステム・プラットフォーム Namespace
       （velaux-store 含む）、特権リソース（RBAC・NetworkPolicy・DaemonSet・Kyverno・ExternalSecret・
-      CRD・Node・PV・StorageClass・Namespace）、自前以外の WebhookConfiguration、および
-      vela-system 内ワークロードへの変更を拒否する。
+      CRD・PV・StorageClass・Namespace。Node は GKE の unsafe webhook 回避のため RBAC と VAP で制限）、
+      自前以外の WebhookConfiguration、および vela-system 内ワークロードへの変更を拒否する。
 spec:
   background: false
   webhookConfiguration:
@@ -98,7 +98,9 @@ spec:
                 - PersistentVolume
                 - StorageClass
                 - CustomResourceDefinition
-                - Node
+                # Node は GKE Recommender (K8S_ADMISSION_WEBHOOK_UNSAFE / MATCHES_CRITICAL_CLUSTER_RESOURCES)
+                # を避けるため Webhook ルールから除外。Node 操作の制限は最小権限 RBAC と
+                # API サーバー組み込み VAP (validatingadmissionpolicy-vela-core-boundary.yaml) で維持する。
                 - ValidatingAdmissionPolicy
                 - ValidatingAdmissionPolicyBinding
                 - kyverno.io/v1/ClusterPolicy
@@ -131,7 +133,7 @@ spec:
         failureAction: Enforce
         message: >-
           vela-core の ServiceAccount から RBAC・NetworkPolicy・DaemonSet・VAP・Kyverno・ExternalSecret・
-          CRD・Node・PV・StorageClass・Namespace を操作することはできません。
+          CRD・PV・StorageClass・Namespace を操作することはできません。
         deny: {}
     - name: deny-vela-core-workloads-in-vela-system
       match:
